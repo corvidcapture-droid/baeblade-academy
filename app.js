@@ -188,11 +188,18 @@ const EXP_Q = { id: 'exp', exp: true, text: 'How much Beyblade have you played?'
 const quizQs = () => [EXP_Q].concat(questions());
 const TYPE_LOOK = { atk: 'aggressive, sharp angular accents', def: 'sturdy, heavily shielded silhouette', sta: 'sleek, streamlined and agile build', bal: 'versatile, well-balanced design' };
 const ARCH = DEF.archetypes || {};
-const perkOf = b => { if (!b || isWild(b.id)) return null; const ar = ARCH[b.arch || archOf(b.answers)]; return ar && ar.perk ? { ...ar.perk, arch: ar.name } : null; };
+const perkOf = b => { if (!b || isWild(b.id)) return null; const ar = ARCH[archOf(b.answers) || b.arch]; return ar && ar.perk ? { ...ar.perk, arch: ar.name } : null; };
+// Archetype = the one the Blader picked most, weighted by how often the quiz offers it
+// (so archetypes that appear in more questions don't win by default). Ties go to the archetype of the latest answer.
 function archOf(answers) {
-  const tally = {};
-  for (const q of questions()) { const o = q.options[(answers || {})[q.id]]; if (o && o.arch && ARCH[o.arch]) tally[o.arch] = (tally[o.arch] || 0) + 1; }
-  let best = ''; for (const k of Object.keys(tally)) if (!best || tally[k] > tally[best]) best = k;
+  const tally = {}, offered = {}, last = {};
+  questions().forEach((q, qi) => {
+    const opts = q.options || []; if (!opts.length) return;
+    for (const o of opts) if (o.arch && ARCH[o.arch]) offered[o.arch] = (offered[o.arch] || 0) + 1 / opts.length;
+    const o = opts[(answers || {})[q.id]]; if (o && o.arch && ARCH[o.arch]) { tally[o.arch] = (tally[o.arch] || 0) + 1; last[o.arch] = qi; }
+  });
+  let best = '', bs = -1;
+  for (const k of Object.keys(tally)) { const sc = tally[k] / (offered[k] || 1); if (sc > bs + 1e-9 || (Math.abs(sc - bs) < 1e-9 && last[k] > last[best])) { best = k; bs = sc; } }
   return best;
 }
 function styleLooks(b) {
@@ -218,7 +225,7 @@ function briefOf(b) {
   const outfit = typedOutfit.concat(fashionOf(b) ? ['overall style ' + fashionOf(b)] : [], picks.filter(x => !x.typed && x.slot === 'outfit').map(x => x.look));
   const person = of('person'), scene = of('scene'), flavour = styleLooks(b);
   const looks = person.concat(scene, flavour);
-  const ar = ARCH[b.arch || archOf(b.answers)];
+  const ar = ARCH[archOf(b.answers) || b.arch];
   const bits = [
     'Turn the person in the reference photo into an original anime-style spinning-top battle character, in the style of a modern Japanese battling-tops anime (inspired by Beyblade, but not a copy of any existing character).',
     'This must look like THIS specific person: keep their face shape, features, skin tone, hairstyle, hair colour and any facial hair exactly as in the photo.',
@@ -458,7 +465,7 @@ function viewProfile(b) {
     <div style="min-width:0">
       <span class="bcard-id">${esc(b.id)} · ${esc(b.exp)}</span>
       <h1>${esc(b.name)}</h1>
-      <span class="type-badge">${esc(typeName(b.type))} type</span>${isWild(b.id) ? `<p class="arch wild-arch"><b>Wildcard</b> · Outside the tournament. Challenges anyone, any time.</p>` : (() => { const ar = ARCH[b.arch || archOf(b.answers)]; return ar ? `<p class="arch"><b>${esc(ar.name)}</b> · ${esc(ar.blurb)}</p>` : ''; })()}
+      <span class="type-badge">${esc(typeName(b.type))} type</span>${isWild(b.id) ? `<p class="arch wild-arch"><b>Wildcard</b> · Outside the tournament. Challenges anyone, any time.</p>` : (() => { const ar = ARCH[archOf(b.answers) || b.arch]; return ar ? `<p class="arch"><b>${esc(ar.name)}</b> · ${esc(ar.blurb)}</p>` : ''; })()}
       ${perkCard(b)}
       ${bansOf(b.id).length ? `<p class="banned">Banned today: ${bansOf(b.id).map(x => esc(x.part)).join(', ')}</p>` : ''}
       ${statBars(b)}
