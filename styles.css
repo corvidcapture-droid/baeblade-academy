@@ -594,3 +594,4 @@ body[data-view="arena"] { overflow: hidden; }
 
 /* new version banner */
 .upd { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 100; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; background: var(--panel-2); border: 1px solid var(--x); box-shadow: 0 8px 30px #000a; font-size: 14px; max-width: calc(100vw - 24px); }
+.arena-tools .scr-pick { width: auto; min-height: 0; padding: 6px 28px 6px 10px; font-size: 12px; background-color: transparent; border: 1px solid var(--line); color: var(--muted); }

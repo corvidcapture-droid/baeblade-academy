@@ -1006,6 +1006,7 @@ async function scorePoint(side, kind) {
   const hexed = kind === 'spin' && (side === 'a' ? cur.hexA : cur.hexB);
   const next = { ...cur, log: (cur.log || []).concat({ side, kind, pts: hexed ? 0 : FINISH[kind].pts, hexed: !!hexed, at: Date.now(), pa: pa && pa.id, pb: pb && pb.id }) };
   next.winner = winnerOf(next); if (next.winner) next.wonAt = Date.now();
+  if (!(cur.log || []).length && arena().screen === 'bets') await Store.set('arena', { ...arena(), screen: 'match' });
   await saveMatch({ ...m, cur: next, history: next.winner ? [resultOf(next)].concat(m.history || []).slice(0, 80) : (m.history || []) });
 }
 async function undoPoint() {
@@ -1381,7 +1382,7 @@ function viewArena() {
   const host = adminOk() && a.screen === 'match' && local.get('hideCtl') !== '1';
   return `<div class="arena ${host ? 'with-ctl' : ''}"><div class="arena-top"><a class="brand" href="#" aria-label="Home">${LOGO}<b>${esc(S().eventName)}</b></a><span class="k">${Store.mode === 'live' ? 'Live' : 'This device'}</span></div><div class="stage">${stage}</div>${chaosOverlay()}${perkOverlay()}
     ${host ? `<div class="arena-ctl">${matchControls(true)}</div>` : ''}
-    <div class="arena-tools"><button class="btn small ghost" data-act="fullscreen">Full screen</button>${adminOk() && a.screen === 'match' ? `<button class="btn small ghost" data-act="toggle-ctl">${host ? 'Hide controls' : 'Show controls'}</button>` : ''}<a class="btn small ghost" href="#admin">Admin</a></div></div>`;
+    <div class="arena-tools"><button class="btn small ghost" data-act="fullscreen">Full screen</button>${adminOk() && a.screen === 'match' ? `<button class="btn small ghost" data-act="toggle-ctl">${host ? 'Hide controls' : 'Show controls'}</button>` : ''}${adminOk() ? `<select class="scr-pick" data-change="arena-scr" aria-label="TV screen">${[['lobby', 'Lobby'], ['match', 'Match'], ['standings', 'Standings'], ['bets', 'Betting'], ['teams', 'Team reveal'], ['live', 'Team quiz'], ['battle', 'Battle'], ['message', 'Message']].map(([k, l]) => `<option value="${k}" ${a.screen === k ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}<a class="btn small ghost" href="#admin">Admin</a></div></div>`;
 }
 let arenaTimer = null;
 function scheduleArenaRefresh() {
@@ -1620,6 +1621,8 @@ document.addEventListener('change', async e => {
     const cs = challenges().slice(); cs[+el.dataset.i] = { ...cs[+el.dataset.i], winner: el.value }; await Store.set('challenges', cs);
   } else if (k === 'typecap') {
     const v = el.value.trim(); await Store.set('settings', { ...S(), typeCaps: { ...(S().typeCaps || {}), [el.dataset.k]: v === '' ? '' : Math.max(0, parseInt(v, 10) || 0) } });
+  } else if (k === 'arena-scr') {
+    await Store.set('arena', { ...arena(), screen: el.value });
   } else if (k === 'teamsize') {
     await Store.set('settings', { ...S(), teamSize: Math.max(2, Math.min(8, +el.value || 3)) });
   } else if (k === 'showteams') {
