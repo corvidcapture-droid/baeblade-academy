@@ -1191,7 +1191,11 @@ function punterStats(pid) {
   for (const h of match().history || []) { const o = betOutcome(h, myBet(h.id, pid)); if (!o) continue; n++; pts += o.pts; shots += o.shot ? 1 : 0; right += o.won ? 1 : 0; }
   return { pts, shots, right, n };
 }
-const prizes = () => (S().prizes && S().prizes.length ? S().prizes : [{ pts: 10, prize: 'Small prize' }, { pts: 20, prize: 'Big prize' }]).slice().sort((a, b) => a.pts - b.pts);
+const podium = () => (S().podium && S().podium.length ? S().podium : ['1st place prize', '2nd place prize']);
+const betCap = () => S().betCap > 0 ? S().betCap : 5;
+const betsBy = pid => Object.entries(Store.state.bets).filter(([k, v]) => k.endsWith(':' + pid) && v && v.win).map(([k, v]) => ({ mid: k.slice(0, -(pid.length + 1)), ...v }));
+// a Blader (Wildcards included) can't bet on a match their own team is playing
+const playsIn = (p, x) => { const t = p && p.blader && teamOf(p.blader); return !!(t && x && (x.ta === t.id || x.tb === t.id)); };
 function openBetMatch() {
   const m = match(), cur = m.cur;
   if (cur && !cur.winner && !(cur.log || []).length) return cur;
@@ -1202,8 +1206,13 @@ function payUpStrip(mid) {
   const losers = betsFor(mid).filter(b => { const o = betOutcome(h, b); return o && o.shot; }).map(b => (Store.state.punters[b.pid] || {}).name).filter(Boolean);
   return losers.length ? `<div class="payup"><span class="k">Pay up · wrong bets</span><b>${losers.map(esc).join(' · ')}</b></div>` : '';
 }
+// ranked by points only; equal points share a place (1, 1, 3…). Ties on a prize place are settled with a Beyblade match.
 function leaderRows(n) {
-  return punters().map(p => ({ p, ...punterStats(p.id) })).sort((a, b) => b.pts - a.pts || a.shots - b.shots).slice(0, n);
+  const rows = punters().map(p => ({ p, ...punterStats(p.id), used: betsBy(p.id).length })).sort((a, b) => b.pts - a.pts || a.p.name.localeCompare(b.p.name));
+  rows.forEach((r, i) => { r.rank = i && rows[i - 1].pts === r.pts ? rows[i - 1].rank : i + 1; });
+  const pz = podium();
+  rows.forEach(r => { r.prize = r.pts > 0 && r.rank <= pz.length ? pz[r.rank - 1] : ''; r.tie = r.pts > 0 && rows.filter(x => x.pts === r.pts).length > 1 && r.rank <= pz.length; });
+  return rows.slice(0, n);
 }
 function viewBet() {
   const pid = local.get('punter'), p = pid && Store.state.punters[pid];
@@ -1213,55 +1222,63 @@ function viewBet() {
     body = `<div class="screen-head"><p class="eyebrow">Audience betting</p><h1>Place your bets</h1><p class="muted">Bet on every match. Get it right to earn points and win prizes. Get it wrong: take a shot.</p></div>
       <form class="plate form" data-form="punter"><div class="field"><label for="f-punter">Your name</label><input id="f-punter" type="text" maxlength="24" autocomplete="given-name" value="${esc(mine ? mine.name : '')}" required></div><button class="btn primary" type="submit">Start betting</button></form>`;
   } else {
-    const st = punterStats(pid), pz = prizes(), nextP = pz.find(x => x.pts > st.pts), m = openBetMatch(), cur = match().cur;
+    const st = punterStats(pid), pz = podium(), m = openBetMatch(), cur = match().cur, cap = betCap(), used = betsBy(pid).length;
+    const lr = leaderRows(999), mine = lr.find(r => r.p.id === pid), ahead = mine && lr.filter(r => r.rank < mine.rank).pop();
     const last = (match().history || []).find(h => !h.bye && myBet(h.id, pid)), lo = last && betOutcome(last, myBet(last.id, pid));
     const tside = (x, k) => { const t = tm(k === 'a' ? x.ta : x.tb); return `<span class="bt-name">${t.wildcard ? '<small class="wild-tag">Wildcards</small>' : ''}${esc(t.name)}</span><span class="bt-m">${t.members.map(id => esc(bl(id).name)).join(' · ')}</span>`; };
     body = `<div class="live-me"><div class="avatar">${esc(initials(p.name))}</div><div style="min-width:0"><b>${esc(p.name)}</b><span class="team-meta">${st.right}/${st.n} right · ${st.shots} shot${st.shots === 1 ? '' : 's'}</span></div><span class="live-pts num">${st.pts}<small>pts</small></span></div>
-      ${nextP ? `<div class="prize-bar"><span class="lbl">${nextP.pts - st.pts} pts to ${esc(nextP.prize)}</span><div class="meter"><span style="width:${Math.min(100, st.pts / nextP.pts * 100)}%"></span></div></div>` : pz.length ? `<div class="note"><p>You've reached every prize. Collect from the host.</p></div>` : ''}
+      <div class="bet-standing"><div><span class="lbl">Your place</span><b>${mine && st.pts ? ordinal(mine.rank) + (mine.tie ? ' (tied)' : '') : '—'}</b><small>${mine && mine.prize ? esc(mine.prize) + (mine.tie ? ' · tie settled by a Beyblade match' : '') : ahead && st.pts ? `${ahead.pts - st.pts} pts behind ${ordinal(ahead.rank)}` : `Top ${pz.length} win prizes`}</small></div>
+        <div><span class="lbl">Bets used</span><b class="num">${used}/${cap}</b><div class="cap-dots">${Array.from({ length: cap }, (_, i) => `<i class="${i < used ? 'on' : ''}"></i>`).join('')}</div></div></div>
       ${lo ? `<div class="verdict ${lo.won ? 'win' : 'lose'}" style="padding-block:6px 14px"><p class="eyebrow">Last bet · ${esc(tm(last.ta).name)} vs ${esc(tm(last.tb).name)}</p><h2 style="font-size:34px">${lo.won ? 'Winner! +' + lo.pts : 'Wrong. Take your shot.'}</h2>${!lo.won && lo.pts ? `<p class="muted" style="margin:0">Side bet still earned +${lo.pts}.</p>` : ''}</div>` : ''}
-      ${m ? (() => { const b = myBet(m.id, pid) || {}, q = sideQ(m.id), tot = betsFor(m.id), na = tot.filter(x => x.win === 'a').length;
+      ${m && playsIn(p, m) ? `<div class="verdict"><h1>You're playing</h1><p class="muted">You can't bet on a match your own team is in. Good luck out there.</p></div>`
+      : m && !myBet(m.id, pid) && used >= cap ? `<div class="verdict"><h1>All ${cap} bets placed</h1><p class="muted">Everyone gets ${cap} bets. Sit back and watch them play out.</p></div>`
+      : m ? (() => { const b = myBet(m.id, pid) || {}, q = sideQ(m.id), tot = betsFor(m.id), na = tot.filter(x => x.win === 'a').length;
         return `<div class="plate form"><p class="eyebrow">${m === cur ? 'About to start' : 'Next match'}${m.label ? ' · ' + esc(m.label) : ''}${(tm(m.ta).wildcard || tm(m.tb).wildcard) ? ' · double points' : ''}${m.bribed ? ' · bribed: double points' : ''}</p>
           <span class="lbl">Who wins?</span>
           <div class="bet-teams"><button class="opt ${b.win === 'a' ? 'picked' : ''}" data-act="bet-win" data-mid="${esc(m.id)}" data-w="a">${tside(m, 'a')}</button><button class="opt ${b.win === 'b' ? 'picked' : ''}" data-act="bet-win" data-mid="${esc(m.id)}" data-w="b">${tside(m, 'b')}</button></div>
           <span class="lbl">Side bet · +2 · ${esc(q.q)}</span>
           <div class="row"><button class="btn small ${b.side === 'yes' ? 'primary' : ''}" data-act="bet-side" data-mid="${esc(m.id)}" data-v="yes">Yes</button><button class="btn small ${b.side === 'no' ? 'primary' : ''}" data-act="bet-side" data-mid="${esc(m.id)}" data-v="no">No</button>${b.side ? `<button class="btn small ghost" data-act="bet-side" data-mid="${esc(m.id)}" data-v="">Skip</button>` : ''}</div>
-          <p class="muted" style="margin:0;font-size:14px">${b.win ? 'Bet saved. You can change it until the first point is scored.' : 'Bets lock when the first point is scored.'} ${tot.length} bet${tot.length === 1 ? '' : 's'} in · ${tot.length ? Math.round(na / tot.length * 100) + '% on ' + esc(tm(m.ta).name) : 'be the first'}.</p></div>`; })()
+          ${b.win ? `<button class="btn small ghost" data-act="bet-cancel" data-mid="${esc(m.id)}">Cancel this bet (get it back)</button>` : ''}<p class="muted" style="margin:0;font-size:14px">${b.win ? 'Bet saved. You can change or cancel it until the first point is scored.' : `This uses 1 of your ${cap - used} bets left. Bets lock when the first point is scored.`} ${tot.length} bet${tot.length === 1 ? '' : 's'} in · ${tot.length ? Math.round(na / tot.length * 100) + '% on ' + esc(tm(m.ta).name) : 'be the first'}.</p></div>`; })()
       : cur && !cur.winner ? `<div class="verdict"><h1>Bets locked</h1><p class="muted">A match is under way. The next one opens here.</p></div>` : `<div class="verdict"><h1>No match queued</h1><p class="muted">Bets open as soon as the next match is drawn.</p></div>`}
-      <p class="muted" style="font-size:14px;margin-top:18px">Right winner +2 (underdog +3) · side bet +2 · Wildcard or bribed matches double · wrong winner: take a shot (non-alcoholic option on the table).</p>
+      <p class="muted" style="font-size:14px;margin-top:18px">${cap} bets each, so pick your matches · right winner +2 (underdog +3) · side bet +2 · Wildcard or bribed matches double · wrong winner: take a shot (non-alcoholic option on the table) · no betting on your own team's match · top ${pz.length} win prizes, ties settled by a Beyblade match.</p>
       <button class="btn ghost small" data-act="punter-out">Not ${esc(p.name)}? Switch</button>`;
   }
   return `${topbar('bet')}<main class="wrap narrow">${body}</main>`;
 }
 function betsTV() {
-  const rows = leaderRows(8), pz = prizes(), m = openBetMatch(), top = Math.max(1, ...rows.map(r => r.pts), ...pz.map(x => x.pts));
+  const rows = leaderRows(8), pz = podium(), m = openBetMatch(), top = Math.max(1, ...rows.map(r => r.pts));
   return `<div class="bets-tv"><div class="bets-left"><p class="sub">Audience betting</p>
       ${m ? `<div class="big" style="font-size:clamp(40px,8vh,110px)">${esc(tm(m.ta).name)} <em>vs</em> ${esc(tm(m.tb).name)}</div><div class="launch">Bets open</div>` : '<div class="big">Bets <em>closed</em></div>'}
       <div class="qr-box" style="width:min(30vh,26vw)">${qrSvg(linkTo('bet'))}</div><p class="join-url">${esc(linkTo('bet').replace(/^https?:\/\//, ''))}</p></div>
-    <div class="board">${rows.map((r, i) => `<div class="brow ${i === 0 ? 'lead' : ''}"><span class="brank num">${pad(i + 1)}</span><div class="bname"><b>${esc(r.p.name)}</b><small>${r.right}/${r.n} right · ${r.shots} shots</small><div class="bbar"><span style="width:${r.pts / top * 100}%"></span></div></div><span class="bpts num">${r.pts}</span></div>`).join('') || '<p class="sub">No punters yet. Scan to join.</p>'}
-      <p class="sub" style="font-size:clamp(12px,1.8vh,20px)">${pz.map(x => `${x.pts} pts: ${esc(x.prize)}`).join(' · ')}</p></div></div>`;
+    <div class="board">${rows.map((r, i) => `<div class="brow ${r.prize ? 'lead' : ''}"><span class="brank num">${pad(r.rank)}</span><div class="bname"><b>${esc(r.p.name)}${r.tie ? ' <small class="tie-tag">Tie</small>' : ''}</b><small>${r.right}/${r.n} right · ${r.used}/${betCap()} bets · ${r.shots} shots</small><div class="bbar"><span style="width:${r.pts / top * 100}%"></span></div></div><span class="bpts num">${r.pts}</span></div>`).join('') || '<p class="sub">No punters yet. Scan to join.</p>'}
+      <p class="sub" style="font-size:clamp(12px,1.8vh,20px)">${pz.map((x, i) => `${ordinal(i + 1)}: ${esc(x)}`).join(' · ')} · ${betCap()} bets each · ties: Beyblade match</p></div></div>`;
 }
 function adminBetting() {
-  const rows = leaderRows(200), pz = prizes();
+  const rows = leaderRows(200), pz = podium();
   return `<div class="section-head"><div><p class="eyebrow">Audience bets on every match · scored automatically</p><h2>Betting</h2></div><div class="row"><button class="btn small" data-act="copy-bet">Copy betting link</button><button class="btn small ghost" data-act="arena-screen" data-s="bets">Show on TV</button></div></div>
   <div class="cards2">
-    <div class="plate form"><h3 style="font-size:28px">Rules</h3><p style="margin:0">Right winner <b>+2</b> (underdog <b>+3</b>) · side bet <b>+2</b> · Wildcard matches and Bribed matches <b>double</b> · wrong winner: <b>take a shot</b>. Bets lock at the first point. The TV winner screen shows who has to pay up.</p></div>
-    <form class="plate form" data-form="prizes"><h3 style="font-size:28px">Prizes</h3>
-      ${[0, 1, 2].map(i => `<div class="grid2" style="grid-template-columns:90px 1fr"><div class="field"><label for="f-pz-p${i}">Points</label><input id="f-pz-p${i}" type="number" min="1" value="${pz[i] ? pz[i].pts : ''}"></div><div class="field"><label for="f-pz-n${i}">Prize</label><input id="f-pz-n${i}" type="text" value="${pz[i] ? esc(pz[i].prize) : ''}"></div></div>`).join('')}
-      <button class="btn primary small" type="submit">Save prizes</button></form>
+    <div class="plate form"><h3 style="font-size:28px">Rules</h3><p style="margin:0">Everyone gets <b>${betCap()} bets</b> (one per match, cancel to get it back before the first point). Right winner <b>+2</b> (underdog <b>+3</b>) · side bet <b>+2</b> · Wildcard matches and Bribed matches <b>double</b> · wrong winner: <b>take a shot</b>. Bladers and Wildcards can bet, but not on their own team's match. Top ${pz.length} by points win; a tie on a prize place is settled with a Beyblade match.</p></div>
+    <form class="plate form" data-form="prizes"><h3 style="font-size:28px">Prizes and cap</h3>
+      ${[0, 1].map(i => `<div class="field"><label for="f-pz-n${i}">${ordinal(i + 1)} place</label><input id="f-pz-n${i}" type="text" value="${esc(pz[i] || '')}"></div>`).join('')}
+      <div class="field"><label for="f-betcap">Bets per person</label><input id="f-betcap" type="number" min="1" max="20" value="${betCap()}"></div>
+      <button class="btn primary small" type="submit">Save</button></form>
   </div>
-  <div class="tablewrap" style="margin-top:14px"><table><thead><tr><th>#</th><th>Punter</th><th>Points</th><th>Right</th><th>Shots</th><th>Prize reached</th><th></th></tr></thead><tbody>
-  ${rows.map((r, i) => { const got = pz.filter(x => r.pts >= x.pts).pop(); return `<tr><td class="num">${i + 1}</td><td>${esc(r.p.name)}</td><td class="num">${r.pts}</td><td class="num">${r.right}/${r.n}</td><td class="num">${r.shots}</td><td>${got ? esc(got.prize) : '—'}</td><td><button class="btn small danger" data-act="punter-del" data-id="${esc(r.p.id)}" data-confirm="Remove?">Remove</button></td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">No punters yet. Share the betting link or show the QR on the TV.</td></tr>'}
+  <div class="tablewrap" style="margin-top:14px"><table><thead><tr><th>#</th><th>Punter</th><th>Points</th><th>Bets</th><th>Right</th><th>Shots</th><th>Prize</th><th></th></tr></thead><tbody>
+  ${rows.map(r => `<tr><td class="num">${r.rank}</td><td>${esc(r.p.name)}${r.p.blader ? ` <span class="chip">${isWild(r.p.blader) ? 'Wildcard' : 'Blader'}</span>` : ''}</td><td class="num">${r.pts}</td><td class="num">${r.used}/${betCap()}</td><td class="num">${r.right}/${r.n}</td><td class="num">${r.shots}</td><td>${r.prize ? esc(r.prize) + (r.tie ? ' · <b>tie: Beyblade match</b>' : '') : '—'}</td><td><button class="btn small danger" data-act="punter-del" data-id="${esc(r.p.id)}" data-confirm="Remove?">Remove</button></td></tr>`).join('') || '<tr><td colspan="8" class="muted">No punters yet. Share the betting link or show the QR on the TV.</td></tr>'}
   </tbody></table></div>`;
 }
 
 /* ---------- WILDCARDS ---------- */
 const CHAOS = {
-  shuffle: { name: 'Shuffle', target: 'team', text: 'Choose a team. In their next match they launch in reverse order.' },
-  hex: { name: 'Hex', target: 'team', text: 'Choose a team. In their next match, their Spin finishes score 0.' },
-  sabotage: { name: 'Sabotage', target: 'blader', text: 'Choose a Blader and name one part on their Bey. They must swap it for a different part before their next match.' },
-  bribe: { name: 'Bribe', target: 'match', text: 'The next match pays double on every audience bet.' }
+  shuffle: { name: 'Shuffle', uses: 2, target: 'team', text: 'Choose a team. In their next match they launch in reverse order.' },
+  hex: { name: 'Hex', uses: 2, target: 'team', text: 'Choose a team. In their next match, their Spin finishes score 0.' },
+  sabotage: { name: 'Sabotage', uses: 2, target: 'blader', part: true, text: 'Choose a Blader and name one part on their Bey. They must swap it for a different part before their next match.' },
+  bribe: { name: 'Bribe', uses: 2, target: 'match', text: 'The next match pays double on every audience bet.' },
+  sensory: { name: 'Sensory Interference', uses: 5, target: 'blader', text: 'Played during a match. The target Blader launches their battle with a Toxic Waste sweet in their mouth.' },
+  retail: { name: "Retailer's Roulette", uses: 2, target: 'blader', text: 'The Wildcards build a Bey from any parts boxes. The target Blader must battle with it in their next battle. Parts go back afterwards.' },
+  divine: { name: "Gambler's Divination", uses: 5, target: 'team', note: 'Outcome', text: 'The Wildcards spin the pendulum. The target team must obey the outcome.' }
 };
-const bans = () => Store.state.bans || [];
+const usesOf = (c, k) => { const u = (c.used || {})[k]; return Array.isArray(u) ? u : u ? [u] : []; };const bans = () => Store.state.bans || [];
 const chaos = () => Store.state.chaos || defaultChaos();
 const bansOf = id => bans().filter(b => b.blader === id);
 function wildPanel() {
@@ -1273,21 +1290,26 @@ function wildPanel() {
   return `<div class="plate form wildplate"><h3 style="font-size:28px">Wildcards · ${esc(w.name)}</h3>
     <div class="row"><div class="field" style="min-width:150px"><label for="f-wvs">Challenge</label><select id="f-wvs">${tOpt}</select></div><button class="btn small primary" data-act="w-challenge">Play next</button></div>
     ${beaten ? `<div class="note warn"><p>${esc(w.name)} beat ${esc(beaten.name)}. Ban one part for each of them:</p>${beaten.members.map(id => `<div class="row" style="flex-wrap:nowrap"><span style="min-width:80px">${esc(bl(id).name)}</span><input type="text" id="f-ban-${esc(id)}" placeholder="Part name" value=""><button class="btn small" data-act="w-ban" data-id="${esc(id)}">Ban</button></div>`).join('')}</div>` : ''}
-    <span class="lbl">Chaos cards · one use each</span>
-    <div class="chaos-list">${Object.entries(CHAOS).map(([k, x]) => `<div class="chaos-item ${c.used[k] ? 'used' : ''}"><b>${x.name}</b><span>${esc(x.text)}</span>${c.used[k] ? `<span class="chip">Used${c.used[k].label ? ' · ' + esc(c.used[k].label) : ''}</span> <button class="btn small ghost" data-act="w-unuse" data-k="${k}">Undo</button>` : `<div class="row" style="flex-wrap:nowrap">${x.target === 'team' ? `<select id="f-ch-${k}" aria-label="Target team">${tOpt}</select>` : x.target === 'blader' ? `<select id="f-ch-${k}" aria-label="Target Blader">${bOpt}</select><input type="text" id="f-chp-${k}" placeholder="Part" style="max-width:110px">` : ''}<button class="btn small" data-act="w-play" data-k="${k}">Play</button></div>`}</div>`).join('')}</div>
+    <span class="lbl">Chaos cards · each box is one use</span>
+    <div class="chaos-list">${Object.entries(CHAOS).map(([k, x]) => { const u = usesOf(c, k), left = x.uses - u.length;
+      return `<div class="chaos-item ${left ? '' : 'used'}"><div class="row spread" style="flex-wrap:nowrap"><b>${esc(x.name)}</b><span class="uses" aria-label="${u.length} of ${x.uses} used">${Array.from({ length: x.uses }, (_, i) => `<i class="${i < u.length ? 'on' : ''}"></i>`).join('')}</span></div><span>${esc(x.text)}</span>
+      ${u.length ? `<span class="chaos-log">${u.map(e => esc(e.label || '—')).join(' · ')}</span>` : ''}
+      <div class="row chaos-ctl">${left ? `${x.target === 'team' ? `<select id="f-ch-${k}" aria-label="Target team">${tOpt}</select>` : x.target === 'blader' ? `<select id="f-ch-${k}" aria-label="Target Blader">${bOpt}</select>` : ''}${x.part ? `<input type="text" id="f-chp-${k}" placeholder="Part" style="max-width:110px">` : ''}${x.note ? `<input type="text" id="f-chp-${k}" placeholder="${esc(x.note)}" style="max-width:130px">` : ''}<button class="btn small" data-act="w-play" data-k="${k}">Play</button>` : '<span class="chip">All used</span>'}${u.length ? `<button class="btn small ghost" data-act="w-unuse" data-k="${k}">Undo last</button>` : ''}</div></div>`; }).join('')}</div>
     <span class="lbl">Banned parts today · ${bans().length}</span>
     <ol class="mq">${bans().map(b => `<li><span><b>${esc(bl(b.blader).name)}</b> can't use ${esc(b.part)}</span><button class="btn small danger" data-act="w-unban" data-id="${esc(b.id)}" aria-label="Lift ban">✕</button></li>`).join('') || '<li class="muted">None yet</li>'}</ol>
     <div class="row" style="flex-wrap:nowrap"><select id="f-ban-any" aria-label="Blader">${bOpt}</select><input type="text" id="f-ban-anyp" placeholder="Part"><button class="btn small" data-act="w-ban-any">Add ban</button></div></div>`;
 }
 async function playChaos(k) {
   const x = CHAOS[k], sel = $('#f-ch-' + k), c = chaos();
+  if (usesOf(c, k).length >= x.uses) { toast(`${x.name} is used up.`, 'bad'); return; }
   let label = '', target = '';
   if (x.target === 'team') {
     target = sel.value; if (!target) { toast('Choose a team first.', 'bad'); return; }
     label = tm(target).name;
-    await Store.set('teams', teams().map(t => t.id === target ? { ...t, [k === 'shuffle' ? 'shuffled' : 'hexed']: true } : t));
+    if (k === 'divine') { const o = ($('#f-chp-' + k) || {}).value; if (o && o.trim()) label += ': ' + o.trim(); }
+    if (k === 'shuffle' || k === 'hex') await Store.set('teams', teams().map(t => t.id === target ? { ...t, [k === 'shuffle' ? 'shuffled' : 'hexed']: true } : t));
   } else if (x.target === 'blader') {
-    target = sel.value; const part = $('#f-chp-' + k).value.trim();
+    target = sel.value; const part = x.part ? $('#f-chp-' + k).value.trim() : '';
     if (!target) { toast('Choose a Blader first.', 'bad'); return; }
     label = bl(target).name + (part ? ': ' + part : '');
   } else {
@@ -1296,7 +1318,7 @@ async function playChaos(k) {
     else if ((m.queue || []).length) { const q = m.queue.slice(); q[0] = { ...q[0], bribed: true }; await saveMatch({ ...m, queue: q }); label = tm(q[0].ta).name + ' vs ' + tm(q[0].tb).name; }
     else { toast('Queue a match first.', 'bad'); return; }
   }
-  await Store.set('chaos', { used: { ...c.used, [k]: { label, at: Date.now() } }, show: { k, label, at: Date.now() } });
+  await Store.set('chaos', { used: { ...c.used, [k]: usesOf(c, k).concat({ label, at: Date.now() }) }, show: { k, label, at: Date.now() } });
   toast(`${x.name} played on ${label}`);
 }
 function perkOverlay() {
@@ -1532,9 +1554,14 @@ const actions = {
   'w-ban-any': async () => { const id = $('#f-ban-any').value, part = $('#f-ban-anyp').value.trim(); if (!id || !part) { toast('Choose a Blader and type the part.', 'bad'); return; } await Store.set('bans', bans().concat({ id: uid(), blader: id, part, at: Date.now() })); },
   'w-unban': async el => Store.set('bans', bans().filter(b => b.id !== el.dataset.id)),
   'w-play': el => playChaos(el.dataset.k),
-  'w-unuse': async el => { const c = chaos(), used = { ...c.used }; delete used[el.dataset.k]; await Store.set('chaos', { ...c, used }); },
-  'bet-win': async el => { const pid = local.get('punter'), mid = el.dataset.mid, cur = match().cur; if (!pid) return; if (cur && cur.id === mid && (cur.log || []).length) { toast('Bets are locked for this match.', 'bad'); return; } await Store.set(`bet:${mid}:${pid}`, { ...(myBet(mid, pid) || {}), win: el.dataset.w, at: Date.now() }); toast('Bet saved'); },
-  'bet-side': async el => { const pid = local.get('punter'), mid = el.dataset.mid, cur = match().cur; if (!pid) return; if (cur && cur.id === mid && (cur.log || []).length) { toast('Bets are locked for this match.', 'bad'); return; } await Store.set(`bet:${mid}:${pid}`, { ...(myBet(mid, pid) || {}), side: el.dataset.v, at: Date.now() }); },
+  'w-unuse': async el => { const c = chaos(), k = el.dataset.k; await Store.set('chaos', { ...c, used: { ...c.used, [k]: usesOf(c, k).slice(0, -1) } }); },
+  'bet-win': async el => { const pid = local.get('punter'), mid = el.dataset.mid, cur = match().cur; if (!pid) return; if (cur && cur.id === mid && (cur.log || []).length) { toast('Bets are locked for this match.', 'bad'); return; }
+    const x = mid === (cur || {}).id ? cur : (match().queue || []).find(q => q.id === mid);
+    if (playsIn(Store.state.punters[pid], x)) { toast("You can't bet on your own team's match.", 'bad'); return; }
+    if (!(myBet(mid, pid) || {}).win && betsBy(pid).length >= betCap()) { toast(`You've used all ${betCap()} bets.`, 'bad'); return; }
+    await Store.set(`bet:${mid}:${pid}`, { ...(myBet(mid, pid) || {}), win: el.dataset.w, at: Date.now() }); toast('Bet saved'); },
+  'bet-side': async el => { const pid = local.get('punter'), mid = el.dataset.mid, cur = match().cur; if (!pid) return; if (cur && cur.id === mid && (cur.log || []).length) { toast('Bets are locked for this match.', 'bad'); return; } if (!(myBet(mid, pid) || {}).win) { toast('Pick a winner first.', 'bad'); return; } await Store.set(`bet:${mid}:${pid}`, { ...(myBet(mid, pid) || {}), side: el.dataset.v, at: Date.now() }); },
+  'bet-cancel': async el => { const pid = local.get('punter'), mid = el.dataset.mid, cur = match().cur; if (!pid) return; if (cur && cur.id === mid && (cur.log || []).length) { toast('Bets are locked for this match.', 'bad'); return; } await Store.del(`bet:${mid}:${pid}`); toast('Bet cancelled. You have it back.'); },
   'punter-out': () => { local.set('punter', null); render(); },
   'punter-del': async el => { const id = el.dataset.id; for (const k of Object.keys(Store.state.bets)) if (k.endsWith(':' + id)) await Store.del('bet:' + k); await Store.del('punter:' + id); },
   'copy-bet': () => copyText(linkTo('bet'), 'Betting link copied'),
@@ -1621,11 +1648,17 @@ document.addEventListener('submit', async e => {
     const v = clean($('#f-typed').value); document.activeElement.blur(); await answer(v);
   } else if (f === 'punter') {
     const name = clean($('#f-punter').value).slice(0, 24); if (!name) return;
-    const id = 'P' + uid(); await Store.set('punter:' + id, { id, name, at: new Date().toISOString() });
+    // one betting identity per person: the same name picks up the existing one
+    const same = punters().find(x => x.name.toLowerCase() === name.toLowerCase());
+    const meB = me(), named = bladers().find(b => b.name.toLowerCase() === name.toLowerCase()), blader = (meB && meB.done ? meB : named || {}).id || '';
+    let id = same && same.id;
+    if (same) { if (blader && !same.blader) await Store.set('punter:' + id, { ...same, blader }); toast(`Welcome back, ${same.name}`); }
+    else { id = 'P' + uid(); await Store.set('punter:' + id, { id, name, blader, at: new Date().toISOString() }); }
     local.set('punter', id); document.activeElement.blur(); render();
   } else if (f === 'prizes') {
-    const list = [0, 1, 2].map(i => ({ pts: parseInt($('#f-pz-p' + i).value, 10), prize: $('#f-pz-n' + i).value.trim() })).filter(x => x.pts > 0 && x.prize);
-    await Store.set('settings', { ...S(), prizes: list }); document.activeElement.blur(); toast('Prizes saved');
+    const list = [0, 1].map(i => $('#f-pz-n' + i).value.trim()).filter(Boolean);
+    const cap = Math.max(1, Math.min(20, parseInt($('#f-betcap').value, 10) || 5));
+    await Store.set('settings', { ...S(), podium: list, betCap: cap }); document.activeElement.blur(); toast('Saved');
   } else if (f === 'selfjoin') {
     const name = $('#f-selfname').value.trim(); if (!name) return;
     const dup = bladers().find(b => b.name.toLowerCase() === name.toLowerCase());

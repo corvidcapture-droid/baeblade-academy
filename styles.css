@@ -572,3 +572,22 @@ body[data-view="arena"] { overflow: hidden; }
 .resh-side li span { display: inline-block; min-width: 120px; }
 .resh-tv { margin-top: 1.5vh; font-family: var(--f-hud); letter-spacing: .1em; text-transform: uppercase; color: var(--x); font-size: clamp(14px, 1.6vw, 24px); animation: pulse 1.4s ease-in-out infinite; }
 .resh-flash { background: var(--x); color: var(--on-x); }
+
+/* chaos card uses */
+.chaos-item .uses { display: inline-flex; gap: 4px; flex: none; }
+.chaos-item .uses i { width: 13px; height: 13px; border: 1.5px solid var(--wild); border-radius: 2px; position: relative; }
+.chaos-item .uses i.on { background: var(--wild); }
+.chaos-item .uses i.on::after { content: ''; position: absolute; left: 3px; top: 0; width: 4px; height: 8px; border: solid #050a06; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.chaos-item .chaos-log { font-size: 12px; color: var(--fg); opacity: .8; }
+
+/* betting cap + places */
+.bet-standing { display: grid; grid-template-columns: 1fr auto; gap: 12px; margin-bottom: 14px; padding: 12px 14px; background: var(--panel-2); border: 1px solid var(--line); }
+.bet-standing > div { display: grid; gap: 4px; align-content: start; }
+.bet-standing b { font-family: var(--f-hud); font-size: 26px; line-height: 1; }
+.bet-standing small { color: var(--muted); font-size: 13px; }
+.cap-dots { display: flex; gap: 4px; }
+.cap-dots i { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--x); }
+.cap-dots i.on { background: var(--x); }
+.tie-tag { font-family: var(--f-hud); font-size: .55em; letter-spacing: .1em; color: var(--on-x); background: var(--x); padding: 1px 6px; vertical-align: middle; }
+.chaos-ctl { gap: 6px; }
+.chaos-ctl select, .chaos-ctl input { flex: 1 1 120px; min-width: 0; max-width: none !important; }
