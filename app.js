@@ -60,11 +60,11 @@ function download(filename, text, type = 'text/plain') {
 /* ---------- data store: local browser storage, or Supabase when configured ---------- */
 const Store = {
   mode: 'local', error: '',
-  state: { settings: null, questions: null, charq: null, teams: null, arena: null, liveq: null, match: null, tourney: null, challenges: null, live: null, bladers: {}, answers: {}, joins: {} },
+  state: { settings: null, questions: null, charq: null, teams: null, arena: null, liveq: null, match: null, tourney: null, challenges: null, bans: null, chaos: null, punters: {}, bets: {}, live: null, bladers: {}, answers: {}, joins: {} },
 
   apply(key, value) {
     const pre = key.split(':')[0];
-    const map = { blader: 'bladers', ans: 'answers', join: 'joins' }[pre];
+    const map = { blader: 'bladers', ans: 'answers', join: 'joins', punter: 'punters', bet: 'bets' }[pre];
     if (map) {
       const id = key.slice(pre.length + 1);
       if (value == null) delete this.state[map][id]; else this.state[map][id] = value;
@@ -154,6 +154,8 @@ const Store = {
     if (!s.match) await this.set('match', defaultMatch());
     if (!s.tourney) await this.set('tourney', defaultTourney());
     if (!s.challenges) await this.set('challenges', defaultChallenges());
+    if (!s.bans) await this.set('bans', []);
+    if (!s.chaos) await this.set('chaos', defaultChaos());
     if (!s.liveq) await this.set('liveq', defaultLiveQ());
     if (!s.charq) await this.set('charq', defaultCharQ());
     if (!s.live) await this.set('live', { status: 'idle', qIndex: 0, stamp: '' });
@@ -170,6 +172,7 @@ const defaultQuestions = () => (DEF.questions || []).map(q => ({ id: uid(), text
 const defaultArena = () => ({ screen: 'lobby', revealed: 0, battle: { label: 'Battle 01', a: '', b: '', note: 'Bladers — prepare to launch' }, message: { big: 'Let it rip', small: '' } });
 const defaultCharQ = () => (DEF.charQuiz || []).map(q => ({ id: 'c' + uid(), text: q.text, slot: q.slot || 'person', ...(q.type === 'text' ? { type: 'text', placeholder: q.placeholder || '', look: q.look || '{answer}', options: [] } : { options: q.options.map(o => ({ text: o.text, look: o.look == null ? o.text : o.look })) }) }));
 const defaultMatch = () => ({ target: 7, cur: null, queue: [], history: [] });
+const defaultChaos = () => ({ used: {}, show: null });
 const defaultChallenges = () => (DEF.challenges || []).map(c => ({ id: uid(), box: c.box, title: c.title, how: c.how, winner: '' }));
 const defaultLiveQ = () => (DEF.teamQuiz || []).map(q => ({ id: uid(), text: q.text, options: q.options.slice(), correct: q.correct || 0, seconds: q.seconds || 20, checkMe: !!q.checkMe }));
 
@@ -231,6 +234,9 @@ function briefOf(b) {
 }
 const teams = () => Store.state.teams || [];
 const teamOf = id => teams().find(t => t.members.includes(id));
+const wildTeam = () => teams().find(t => t.wildcard);
+const regTeams = () => teams().filter(t => !t.wildcard);
+const isWild = id => !!(teamOf(id) || {}).wildcard;
 
 function nextId() {
   const nums = bladers().map(b => parseInt(String(b.id).replace(/\D/g, ''), 10)).filter(n => !isNaN(n));
@@ -322,7 +328,7 @@ function render() {
   handleInvite();
   const r = route();
   document.body.dataset.view = r;
-  const views = { play: viewPlay, admin: viewAdmin, arena: viewArena, live: viewLive };
+  const views = { play: viewPlay, admin: viewAdmin, arena: viewArena, live: viewLive, bet: viewBet };
   $('#app').innerHTML = (views[r] || viewHome)();
   if (r === 'arena') { keepAwake(); scheduleArenaRefresh(); }
   if (r === 'live' && me()) markJoined();
@@ -331,7 +337,7 @@ function render() {
 function topbar(current) {
   const pill = Store.mode === 'live' ? '<span class="pill live"><i></i>Live</span>' : Store.error ? '<span class="pill err" title="' + esc(Store.error) + '"><i></i>Offline</span>' : '<span class="pill"><i></i>This device</span>';
   const link = (h, t) => `<a class="navlink" href="#${h}" ${current === h ? 'aria-current="page"' : ''}>${t}</a>`;
-  return `<header class="bar"><a class="brand" href="#" aria-label="Home">${LOGO}<b>${esc(S().eventName)}</b></a>${link('play', 'Bladers')}${link('arena', 'Arena')}${link('admin', 'Admin')}${pill}</header>`;
+  return `<header class="bar"><a class="brand" href="#" aria-label="Home">${LOGO}<b>${esc(S().eventName)}</b></a>${link('play', 'Bladers')}${link('bet', 'Bets')}${link('arena', 'Arena')}${link('admin', 'Admin')}${pill}</header>`;
 }
 
 /* ---------- HOME ---------- */
@@ -447,7 +453,8 @@ function viewProfile(b) {
     <div style="min-width:0">
       <span class="bcard-id">${esc(b.id)} · ${esc(b.exp)}</span>
       <h1>${esc(b.name)}</h1>
-      <span class="type-badge">${esc(typeName(b.type))} type</span>${(() => { const ar = ARCH[b.arch || archOf(b.answers)]; return ar ? `<p class="arch"><b>${esc(ar.name)}</b> · ${esc(ar.blurb)}</p>` : ''; })()}
+      <span class="type-badge">${esc(typeName(b.type))} type</span>${isWild(b.id) ? `<p class="arch wild-arch"><b>Wildcard</b> · Outside the tournament. Challenges anyone, any time.</p>` : (() => { const ar = ARCH[b.arch || archOf(b.answers)]; return ar ? `<p class="arch"><b>${esc(ar.name)}</b> · ${esc(ar.blurb)}</p>` : ''; })()}
+      ${bansOf(b.id).length ? `<p class="banned">Banned today: ${bansOf(b.id).map(x => esc(x.part)).join(', ')}</p>` : ''}
       ${statBars(b)}
     </div>
   </article>
@@ -465,8 +472,8 @@ function viewAdmin() {
   if (!adminOk()) return `${topbar('admin')}<main class="wrap narrow"><div class="screen-head"><p class="eyebrow">Host only</p><h1>Admin login</h1></div>
     <form class="plate form" data-form="admin-login"><div class="field"><label for="f-adminpin">Admin PIN</label><input id="f-adminpin" type="password" inputmode="numeric" autocomplete="off" required></div>
     <button class="btn primary" type="submit">Unlock</button><p class="muted" style="margin:0;font-size:14px">First time? The PIN is 1234. Change it in Admin → Settings.</p></form></main>`;
-  const tabs = [['setup', 'Setup'], ['bladers', 'Bladers'], ['questions', 'Profile quiz'], ['teams', 'Teams'], ['matches', 'Tournament'], ['challenges', 'Challenges'], ['live', 'Team quiz'], ['arena', 'Arena control'], ['settings', 'Settings']];
-  const views = { setup: adminSetup, bladers: adminBladers, questions: adminQuestions, teams: adminTeams, live: adminLive, matches: adminMatches, challenges: adminChallenges, arena: adminArena, settings: adminSettings };
+  const tabs = [['setup', 'Setup'], ['bladers', 'Bladers'], ['questions', 'Profile quiz'], ['teams', 'Teams'], ['matches', 'Tournament'], ['challenges', 'Challenges'], ['betting', 'Betting'], ['live', 'Team quiz'], ['arena', 'Arena control'], ['settings', 'Settings']];
+  const views = { setup: adminSetup, bladers: adminBladers, questions: adminQuestions, teams: adminTeams, live: adminLive, matches: adminMatches, challenges: adminChallenges, betting: adminBetting, arena: adminArena, settings: adminSettings };
   return `${topbar('admin')}<main class="wrap"><nav class="tabs" role="tablist">${tabs.map(([k, l]) => `<button class="tab" role="tab" aria-selected="${ui.adminTab === k}" data-act="tab" data-tab="${k}">${l}</button>`).join('')}</nav>${views[ui.adminTab]()}</main>`;
 }
 
@@ -563,16 +570,18 @@ function adminTeams() {
     <div class="row"><button class="btn primary" data-act="teams-gen" ${ts.length ? 'data-confirm="Replace current groups?"' : ''}>${ts.length ? 'Regenerate groups' : 'Generate groups'}</button><button class="btn ghost small" data-act="team-add">Add empty group</button></div></div>
   <label class="check" style="margin-bottom:18px"><input type="checkbox" id="f-showteams" data-change="showteams" ${S().showTeams ? 'checked' : ''}> Show each Blader their group on their phone</label>
   ${free.length ? `<div class="team" style="margin-bottom:14px"><p class="eyebrow">Unassigned · ${free.length}</p>${free.map(b => member(b, '')).join('')}</div>` : ''}
-  <div class="teams">${ts.map(t => `<div class="team"><input class="team-name" aria-label="Team name" value="${esc(t.name)}" data-change="team-name" data-id="${esc(t.id)}">
-    <div class="row" style="gap:6px">${lvl(t)}</div>
+  <div class="teams">${ts.map(t => `<div class="team ${t.wildcard ? 'wild' : ''}">${t.wildcard ? '<span class="wild-tag">Wildcards · outside the tournament</span>' : ''}<input class="team-name" aria-label="Team name" value="${esc(t.name)}" data-change="team-name" data-id="${esc(t.id)}">
+    ${t.wildcard ? '' : `<div class="row" style="gap:6px">${lvl(t)}</div>`}
     ${t.members.map(id => Store.state.bladers[id]).filter(Boolean).map(b => member(b, t.id)).join('') || '<p class="muted" style="margin:0">Empty</p>'}
-    <button class="btn danger small" data-act="team-del" data-id="${esc(t.id)}" data-confirm="Delete group?">Delete group</button></div>`).join('')}</div>`;
+    <div class="row"><button class="btn small ${t.wildcard ? '' : 'ghost'}" data-act="team-wild" data-id="${esc(t.id)}" ${t.wildcard ? '' : (wildTeam() ? 'disabled title="Only one Wildcard team"' : 'data-confirm="Make these the Wildcards?"')}>${t.wildcard ? 'Remove Wildcard status' : 'Make Wildcard team'}</button><button class="btn danger small" data-act="team-del" data-id="${esc(t.id)}" data-confirm="Delete group?">Delete group</button></div></div>`).join('')}</div>
+  <p class="muted" style="margin:12px 0 0;font-size:14px">Wildcards are assigned by hand: put the three in one group (move people with the dropdowns or use Add empty group), then press Make Wildcard team. They're left out of the Swiss rounds and keep their group when you regenerate.</p>`;
 }
 const bladerPower = b => EXP_W[b.exp] * 60 + (b.stats ? STATS.reduce((a, s) => a + b.stats[s.k], 0) / 4 : 50);
 const teamPower = t => Math.round(t.members.map(id => Store.state.bladers[id]).filter(Boolean).reduce((a, b) => a + bladerPower(b), 0));
 
 async function generateTeams() {
-  const all = bladers();
+  const keep = teams().filter(t => t.wildcard), kept = new Set(keep.flatMap(t => t.members));
+  const all = bladers().filter(b => !kept.has(b.id));
   if (!all.length) { toast('No Bladers to group yet.', 'bad'); return; }
   const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   const n = Math.max(1, Math.ceil(all.length / 3));
@@ -586,7 +595,7 @@ async function generateTeams() {
     const g = gs.slice().sort((x, y) => (x.members.length - y.members.length) || (x.lv.has(e) - y.lv.has(e)) || ((b.type && x.ty.has(b.type)) - (b.type && y.ty.has(b.type))))[0];
     add(g, b, e);
   }
-  const ts = gs.map(({ id, name, members }) => ({ id, name, members }));
+  const ts = keep.concat(gs.map(({ id, name, members }) => ({ id, name, members })));
   await Store.set('teams', ts);
   await Store.set('arena', { ...Store.state.arena, revealed: 0 });
   const full = gs.filter(g => g.lv.size === 3).length;
@@ -613,7 +622,7 @@ function adminArena() {
   const scr = (k, l) => `<button class="btn small" aria-pressed="${a.screen === k}" data-act="arena-screen" data-s="${k}">${l}</button>`;
   const tsel = (id, cur) => `<select id="${id}"><option value="">Choose team</option>${ts.map(t => `<option value="${esc(t.id)}" ${t.id === cur ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>`;
   return `<div class="section-head"><div><p class="eyebrow">Controls what the TV shows</p><h2>Arena control</h2></div><a class="btn primary small" href="#arena" target="_blank" rel="noopener">Open arena screen</a></div>
-  <div class="screen-pick" style="margin-bottom:18px">${scr('lobby', 'Lobby')}${scr('match', 'Match')}${scr('standings', 'Standings')}${scr('teams', 'Team reveal')}${scr('live', 'Team quiz')}${scr('battle', 'Battle')}${scr('message', 'Message')}</div>
+  <div class="screen-pick" style="margin-bottom:18px">${scr('lobby', 'Lobby')}${scr('match', 'Match')}${scr('standings', 'Standings')}${scr('bets', 'Betting')}${scr('teams', 'Team reveal')}${scr('live', 'Team quiz')}${scr('battle', 'Battle')}${scr('message', 'Message')}</div>
   <div class="cards2">
     <div class="plate form"><h3 style="font-size:28px">Team reveal</h3><p class="muted" style="margin:0">${ts.length ? `${Math.min(a.revealed, ts.length)} of ${ts.length} teams revealed` : 'Generate teams first.'}</p>
       <div class="row"><button class="btn primary small" data-act="reveal-next" ${!ts.length || a.revealed >= ts.length ? 'disabled' : ''}>Reveal next team</button><button class="btn small" data-act="reveal-all" ${!ts.length ? 'disabled' : ''}>Reveal all</button><button class="btn ghost small" data-act="reveal-reset">Hide all</button></div></div>
@@ -964,15 +973,20 @@ function scoreOf(cur) { const sc = { a: 0, b: 0 }; for (const e of cur.log || []
 function winnerOf(cur) { const sc = scoreOf(cur); return sc.a >= cur.target ? 'a' : sc.b >= cur.target ? 'b' : null; }
 // who is launching right now for each side
 function onDeck(cur, side, offset = 0) {
-  const t = tm(side === 'a' ? cur.ta : cur.tb), n = t.members.length;
-  return n ? bl(t.members[((cur.log || []).length + offset) % n]) : null;
+  const ord = (side === 'a' ? cur.ordA : cur.ordB) || tm(side === 'a' ? cur.ta : cur.tb).members, n = ord.length;
+  return n ? bl(ord[((cur.log || []).length + offset) % n]) : null;
 }
 async function saveMatch(m) { await Store.set('match', m); }
-function resultOf(cur) { const sc = scoreOf(cur); return { id: cur.id, ta: cur.ta, tb: cur.tb, sa: sc.a, sb: sc.b, winner: cur.winner ? cur[cur.winner === 'a' ? 'ta' : 'tb'] : '', target: cur.target, round: cur.round || '', at: Date.now() }; }
+function resultOf(cur) {
+  const sc = scoreOf(cur), log = cur.log || [];
+  return { id: cur.id, ta: cur.ta, tb: cur.tb, sa: sc.a, sb: sc.b, winner: cur.winner ? cur[cur.winner === 'a' ? 'ta' : 'tb'] : '', target: cur.target, round: cur.round || '', label: cur.label || '', wild: !!cur.wild, bribed: !!cur.bribed, dog: cur.dog || '', at: Date.now(),
+    xt: log.some(e => e.kind === 'xtreme'), first: (log[0] || {}).kind || '', lose: Math.min(sc.a, sc.b) };
+}
 async function scorePoint(side, kind) {
   const m = match(), cur = m.cur; if (!cur || cur.winner) return;
   const pa = onDeck(cur, 'a'), pb = onDeck(cur, 'b');
-  const next = { ...cur, log: (cur.log || []).concat({ side, kind, pts: FINISH[kind].pts, at: Date.now(), pa: pa && pa.id, pb: pb && pb.id }) };
+  const hexed = kind === 'spin' && (side === 'a' ? cur.hexA : cur.hexB);
+  const next = { ...cur, log: (cur.log || []).concat({ side, kind, pts: hexed ? 0 : FINISH[kind].pts, hexed: !!hexed, at: Date.now(), pa: pa && pa.id, pb: pb && pb.id }) };
   next.winner = winnerOf(next); if (next.winner) next.wonAt = Date.now();
   await saveMatch({ ...m, cur: next, history: next.winner ? [resultOf(next)].concat(m.history || []).slice(0, 80) : (m.history || []) });
 }
@@ -984,7 +998,14 @@ async function undoPoint() {
 async function startNext() {
   const m = match(), q = (m.queue || []).slice(); const nx = q.shift();
   if (!nx) { toast('Nothing queued. Generate a round or add a match.', 'bad'); return; }
-  await saveMatch({ ...m, queue: q, cur: { ...nx, target: nx.target || m.target, log: [], winner: null, startedAt: Date.now() } });
+  // snapshot launch orders, apply Shuffle / Hex chaos cards, note the underdog for betting
+  const A = tm(nx.ta), B = tm(nx.tb), st = standings(), rank = id => st.findIndex(r => r.t.id === id);
+  const ra = rank(A.id), rb = rank(B.id), wa = st[ra] ? st[ra].w : 0, wb = st[rb] ? st[rb].w : 0;
+  const cur = { ...nx, target: nx.target || m.target, log: [], winner: null, startedAt: Date.now(),
+    ordA: A.shuffled ? A.members.slice().reverse() : A.members.slice(), ordB: B.shuffled ? B.members.slice().reverse() : B.members.slice(),
+    hexA: !!A.hexed, hexB: !!B.hexed, wild: !!(A.wildcard || B.wildcard), dog: wa === wb ? '' : wa < wb ? 'a' : 'b', bribed: !!nx.bribed };
+  if (A.shuffled || B.shuffled || A.hexed || B.hexed) await Store.set('teams', teams().map(t => t.id === A.id || t.id === B.id ? { ...t, shuffled: false, hexed: false } : t));
+  await saveMatch({ ...m, queue: q, cur });
   if (arena().screen !== 'match') await Store.set('arena', { ...arena(), screen: 'match' });
 }
 async function setTarget(t) {
@@ -1001,7 +1022,7 @@ async function setTarget(t) {
 /* ---------- Swiss tournament ---------- */
 const defaultTourney = () => ({ rounds: 3, made: 0, final: false });
 function standings() {
-  const rows = {}; for (const t of teams()) rows[t.id] = { t, p: 0, w: 0, l: 0, pf: 0, pa: 0, opp: [] };
+  const rows = {}; for (const t of regTeams()) rows[t.id] = { t, p: 0, w: 0, l: 0, pf: 0, pa: 0, opp: [] };
   for (const h of match().history || []) {
     if (!h.round || h.round === 'Final') continue;
     for (const [me, op, f, a] of [[h.ta, h.tb, h.sa, h.sb], [h.tb, h.ta, h.sb, h.sa]]) {
@@ -1013,7 +1034,7 @@ function standings() {
 }
 const playedPair = (a, b) => (match().history || []).concat(match().queue || [], match().cur ? [match().cur] : []).some(h => h.round && h.round !== 'Final' && ((h.ta === a && h.tb === b) || (h.ta === b && h.tb === a)));
 async function makeRound() {
-  const t = tourney(), ts = teams(), m = match();
+  const t = tourney(), ts = regTeams(), m = match();
   if (ts.length < 2) { toast('Make at least two groups first.', 'bad'); return; }
   const open = (m.queue || []).some(x => x.round && x.round !== 'Final') || (m.cur && m.cur.round && m.cur.round !== 'Final' && !m.cur.winner);
   if (open) { toast('Finish this round\'s matches first.', 'bad'); return; }
@@ -1056,7 +1077,7 @@ function matchControls() {
   return `<div class="mc">
     <div class="row spread"><span class="mc-round">Every match: first to 7</span>
     <div class="row"><button class="btn small ghost" data-act="m-undo" ${cur && (cur.log || []).length ? '' : 'disabled'}>Undo last</button><button class="btn small ${cur && cur.winner || !cur ? 'primary' : ''}" data-act="m-next" ${(m.queue || []).length ? '' : 'disabled'}>${cur ? 'Next match' : 'Start next match'}</button></div></div>
-    ${cur ? `<p class="mc-round">${esc(cur.round || 'Match')} · battle ${pad((cur.log || []).length + (cur.winner ? 0 : 1))}</p><div class="mc-sides">${side('a')}${side('b')}</div>${cur.winner ? `<p class="mc-win">🏆 ${esc(tm(cur[cur.winner === 'a' ? 'ta' : 'tb']).name)} wins ${scoreOf(cur)[cur.winner]}–${scoreOf(cur)[cur.winner === 'a' ? 'b' : 'a']}</p>` : ''}` : '<p class="muted" style="margin:0">No match running. Draw a round below, then press Start.</p>'}
+    ${cur ? `<p class="mc-round">${esc(cur.label || cur.round || 'Match')}${cur.hexA || cur.hexB ? ' · Hex active' : ''}${cur.bribed ? ' · Bribed' : ''} · battle ${pad((cur.log || []).length + (cur.winner ? 0 : 1))}</p><div class="mc-sides">${side('a')}${side('b')}</div>${cur.winner ? `<p class="mc-win">🏆 ${esc(tm(cur[cur.winner === 'a' ? 'ta' : 'tb']).name)} wins ${scoreOf(cur)[cur.winner]}–${scoreOf(cur)[cur.winner === 'a' ? 'b' : 'a']}</p>` : ''}` : '<p class="muted" style="margin:0">No match running. Draw a round below, then press Start.</p>'}
   </div>`;
 }
 
@@ -1073,13 +1094,14 @@ function adminMatches() {
       <div class="row"><div class="seg">${[2, 3].map(n => `<button class="btn small" aria-pressed="${t.rounds === n}" data-act="t-rounds" data-n="${n}" ${t.made > n ? 'disabled' : ''}>${n} rounds</button>`).join('')}</div></div>
       <div class="row"><button class="btn primary small" data-act="t-round" ${roundsDone || roundOpen ? 'disabled' : ''}>Draw round ${Math.min(t.made + 1, t.rounds)}</button><button class="btn small" data-act="t-final" ${roundsDone && !roundOpen && !t.final ? '' : 'disabled'}>Queue the final</button><button class="btn small ghost" data-act="arena-screen" data-s="standings">Show standings on TV</button></div>
       <button class="btn danger small" data-act="t-reset" data-confirm="Erase all rounds and results?">Reset tournament</button></div>
+    ${wildPanel()}
     <div class="plate form"><h3 style="font-size:28px">Standings</h3>
       <div class="tablewrap"><table><thead><tr><th>#</th><th>Team</th><th>P</th><th>W</th><th>L</th><th>+/−</th></tr></thead><tbody>${st.map((r, i) => `<tr><td class="num">${i + 1}</td><td>${esc(r.t.name)}</td><td class="num">${r.p}</td><td class="num">${r.w}</td><td class="num">${r.l}</td><td class="num">${r.pf - r.pa > 0 ? '+' : ''}${r.pf - r.pa}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Make groups first</td></tr>'}</tbody></table></div></div>
     <div class="plate form"><h3 style="font-size:28px">Up next · ${q.length}</h3>
-      <ol class="mq">${q.map((x, i) => `<li><span>${x.round ? `<small class="k">${esc(x.round)}</small> ` : ''}${esc(tm(x.ta).name)} <em>vs</em> ${esc(tm(x.tb).name)}</span><span class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn small ghost" data-act="m-up" data-i="${i}" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button class="btn small danger" data-act="m-del" data-i="${i}" aria-label="Remove">✕</button></span></li>`).join('') || '<li class="muted">Empty</li>'}</ol>
+      <ol class="mq">${q.map((x, i) => `<li><span>${x.round || x.label ? `<small class="k">${esc(x.label || x.round)}</small> ` : ''}${x.bribed ? '<small class="k">bribed</small> ' : ''}${esc(tm(x.ta).name)} <em>vs</em> ${esc(tm(x.tb).name)}</span><span class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn small ghost" data-act="m-up" data-i="${i}" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button class="btn small danger" data-act="m-del" data-i="${i}" aria-label="Remove">✕</button></span></li>`).join('') || '<li class="muted">Empty</li>'}</ol>
       <details><summary class="lbl" style="cursor:pointer">Add a friendly match by hand</summary><div class="form" style="margin-top:10px"><div class="grid2"><div class="field"><label for="f-ma">Team</label><select id="f-ma">${opt}</select></div><div class="field"><label for="f-mb">vs</label><select id="f-mb">${opt}</select></div></div><button class="btn small" data-act="m-add">Add to queue</button></div></details></div>
     <div class="plate form"><h3 style="font-size:28px">Results</h3>
-      <ol class="mq">${(m.history || []).slice(0, 20).map(h => h.bye ? `<li><span><b>${esc(tm(h.ta).name)}</b> has a bye</span><span class="k">${esc(h.round)}</span></li>` : `<li><span><b>${esc(tm(h.winner).name)}</b> beat ${esc(tm(h.winner === h.ta ? h.tb : h.ta).name)}</span><span class="num">${Math.max(h.sa, h.sb)}–${Math.min(h.sa, h.sb)} · ${esc(h.round || 'friendly')}</span></li>`).join('') || '<li class="muted">No results yet</li>'}</ol></div>
+      <ol class="mq">${(m.history || []).slice(0, 20).map(h => h.bye ? `<li><span><b>${esc(tm(h.ta).name)}</b> has a bye</span><span class="k">${esc(h.round)}</span></li>` : `<li><span><b>${esc(tm(h.winner).name)}</b> beat ${esc(tm(h.winner === h.ta ? h.tb : h.ta).name)}</span><span class="num">${Math.max(h.sa, h.sb)}–${Math.min(h.sa, h.sb)} · ${esc(h.label || h.round || 'friendly')}</span></li>`).join('') || '<li class="muted">No results yet</li>'}</ol></div>
   </div>`;
 }
 
@@ -1092,14 +1114,16 @@ function matchTV() {
   }
   const sc = scoreOf(cur), last = (cur.log || []).slice(-1)[0];
   const pane = k => { const t = tm(k === 'a' ? cur.ta : cur.tb), p = cur.winner ? null : onDeck(cur, k); return `<div class="mp ${cur.winner === k ? 'won' : cur.winner ? 'lost' : ''} ${last && last.side === k && ago(last.at) < 3500 ? 'hit' : ''}">
-      <div class="mp-name">${esc(t.name)}</div>
+      <div class="mp-name">${t.wildcard ? '<span class="wild-tag">Wildcards</span>' : ''}${esc(t.name)}${(k === 'a' ? cur.hexA : cur.hexB) ? ' <small class="hex-tag">Hexed</small>' : ''}</div>
       ${p ? `<div class="mp-now">${avatar(p, 'xl')}<div><span class="k">Now launching</span><b>${esc(p.name)}</b><span class="mp-meta t-${esc(p.type)}">${p.type ? esc(typeName(p.type)) : esc(p.exp)}</span></div></div>` : ''}
       <div class="mp-score num">${sc[k]}</div><div class="pips">${Array.from({ length: cur.target }, (_, i) => `<i class="${i < sc[k] ? 'on' : ''}"></i>`).join('')}</div>
       ${teamStrip(t, p)}</div>`; };
-  const flash = last && ago(last.at) < 3500 && !cur.winner ? `<div class="flash-wrap"><div class="finish-flash fin-${last.kind}">${esc(FINISH[last.kind].name)} <b>+${last.pts}</b></div></div>` : '';
-  const win = cur.winner ? (() => { const t = tm(cur[cur.winner === 'a' ? 'ta' : 'tb']); return `<div class="winner ${ago(cur.wonAt) < 8000 ? 'fresh' : ''}"><div class="rays"></div><p class="sub">${cur.round === 'Final' ? 'Champions' : 'Match winners'}</p><div class="big">${esc(t.name)}</div>
-      <div class="win-team">${t.members.map(id => bl(id)).map((b, i) => `<div style="animation-delay:${.3 + i * .18}s">${avatar(b, 'xl')}<b>${esc(b.name)}</b></div>`).join('')}</div><p class="sub">${sc[cur.winner]} – ${sc[cur.winner === 'a' ? 'b' : 'a']}</p></div>`; })() : '';
-  return `<div class="match-tv"><p class="sub">${esc(cur.round || 'Match')} · first to ${cur.target}</p><div class="mpanes">${pane('a')}<div class="vs">VS</div>${pane('b')}</div>${flash}${upNext}</div>${win}`;
+  const flash = last && ago(last.at) < 3500 && !cur.winner ? `<div class="flash-wrap"><div class="finish-flash fin-${last.kind}">${last.hexed ? 'Hexed spin finish' : esc(FINISH[last.kind].name)} <b>+${last.pts}</b></div></div>` : '';
+  const win = cur.winner ? (() => { const t = tm(cur[cur.winner === 'a' ? 'ta' : 'tb']); return `<div class="winner ${ago(cur.wonAt) < 8000 ? 'fresh' : ''} ${t.wildcard ? 'wildwin' : ''}"><div class="rays"></div><p class="sub">${t.wildcard ? 'The Wildcards strike' : cur.round === 'Final' ? 'Champions' : 'Match winners'}</p><div class="big">${esc(t.name)}</div>
+      <div class="win-team">${t.members.map(id => bl(id)).map((b, i) => `<div style="animation-delay:${.3 + i * .18}s">${avatar(b, 'xl')}<b>${esc(b.name)}</b></div>`).join('')}</div><p class="sub">${sc[cur.winner]} – ${sc[cur.winner === 'a' ? 'b' : 'a']}</p>
+      ${t.wildcard ? `<p class="ban-call">The Wildcards now ban one part from each of: ${tm(cur.winner === 'a' ? cur.tb : cur.ta).members.map(id => esc(bl(id).name)).join(', ')}</p>` : ''}
+      ${payUpStrip(cur.id)}</div>`; })() : '';
+  return `<div class="match-tv ${cur.wild ? 'wildmatch' : ''}"><p class="sub">${esc(cur.label || cur.round || 'Match')} · first to ${cur.target}${cur.bribed ? ' · bets doubled' : ''}</p><div class="mpanes">${pane('a')}<div class="vs">VS</div>${pane('b')}</div>${flash}${upNext}</div>${win}`;
 }
 
 function standingsTV() {
@@ -1107,6 +1131,146 @@ function standingsTV() {
   return `<div class="stage-inner"><p class="sub">Standings · ${t.made ? 'after round ' + t.made : 'Swiss · ' + t.rounds + ' rounds'}</p>
     <div class="board">${st.map((r, i) => `<div class="brow ${i < 2 ? 'lead' : ''}"><span class="brank num">${pad(i + 1)}</span><div class="bname"><b>${esc(r.t.name)}</b><small>${r.t.members.map(id => bl(id).name).join(' · ')}</small></div><span class="bpts num">${r.w}–${r.l}<small class="bdiff"> ${r.pf - r.pa > 0 ? '+' : ''}${r.pf - r.pa}</small></span></div>`).join('')}</div>
     ${(m.queue || []).length ? `<div class="upnext"><span class="k">Up next</span>${m.queue.slice(0, 3).map((x, i) => `<span class="un ${i ? '' : 'first'}">${esc(tm(x.ta).name)} <em>vs</em> ${esc(tm(x.tb).name)}</span>`).join('')}</div>` : ''}</div>`;
+}
+
+/* ---------- AUDIENCE BETTING ---------- */
+// Punters bet on the next match before its first point. Right winner: +2 (+3 if the underdog won).
+// Side bet right: +2. Wildcard matches and Bribed matches double the points (both: x4). Wrong winner = take a shot.
+const SIDE_QS = [
+  { k: 'xt', q: 'Will there be an Extreme finish?', yes: h => h.xt },
+  { k: 'close', q: 'Will the losing team reach 4 points or more?', yes: h => h.lose >= 4 },
+  { k: 'spin1', q: 'Will the first point be a Spin finish?', yes: h => h.first === 'spin' }
+];
+const sideQ = id => SIDE_QS[[...String(id)].reduce((a, c) => a + c.charCodeAt(0), 0) % SIDE_QS.length];
+const punters = () => Object.values(Store.state.punters).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+const betsFor = mid => Object.entries(Store.state.bets).filter(([k]) => k.startsWith(mid + ':')).map(([k, v]) => ({ pid: k.slice(mid.length + 1), ...v }));
+const myBet = (mid, pid) => Store.state.bets[mid + ':' + pid];
+function betOutcome(h, b) {
+  if (!h || !h.winner || h.bye || !b) return null;
+  const won = (b.win === 'a' ? h.ta : h.tb) === h.winner;
+  const mult = (h.wild ? 2 : 1) * (h.bribed ? 2 : 1);
+  let pts = won ? ((h.dog && b.win === h.dog) ? 3 : 2) : 0;
+  const q = sideQ(h.id), sideRight = b.side ? (b.side === 'yes') === !!q.yes(h) : null;
+  if (sideRight) pts += 2;
+  return { won, sideRight, pts: pts * mult, shot: !won };
+}
+function punterStats(pid) {
+  let pts = 0, shots = 0, right = 0, n = 0;
+  for (const h of match().history || []) { const o = betOutcome(h, myBet(h.id, pid)); if (!o) continue; n++; pts += o.pts; shots += o.shot ? 1 : 0; right += o.won ? 1 : 0; }
+  return { pts, shots, right, n };
+}
+const prizes = () => (S().prizes && S().prizes.length ? S().prizes : [{ pts: 10, prize: 'Small prize' }, { pts: 20, prize: 'Big prize' }]).slice().sort((a, b) => a.pts - b.pts);
+function openBetMatch() {
+  const m = match(), cur = m.cur;
+  if (cur && !cur.winner && !(cur.log || []).length) return cur;
+  return (m.queue || [])[0] || null;
+}
+function payUpStrip(mid) {
+  const h = (match().history || []).find(x => x.id === mid); if (!h) return '';
+  const losers = betsFor(mid).filter(b => { const o = betOutcome(h, b); return o && o.shot; }).map(b => (Store.state.punters[b.pid] || {}).name).filter(Boolean);
+  return losers.length ? `<div class="payup"><span class="k">Pay up · wrong bets</span><b>${losers.map(esc).join(' · ')}</b></div>` : '';
+}
+function leaderRows(n) {
+  return punters().map(p => ({ p, ...punterStats(p.id) })).sort((a, b) => b.pts - a.pts || a.shots - b.shots).slice(0, n);
+}
+function viewBet() {
+  const pid = local.get('punter'), p = pid && Store.state.punters[pid];
+  let body;
+  if (!p) {
+    const mine = me();
+    body = `<div class="screen-head"><p class="eyebrow">Audience betting</p><h1>Place your bets</h1><p class="muted">Bet on every match. Get it right to earn points and win prizes. Get it wrong: take a shot.</p></div>
+      <form class="plate form" data-form="punter"><div class="field"><label for="f-punter">Your name</label><input id="f-punter" type="text" maxlength="24" autocomplete="given-name" value="${esc(mine ? mine.name : '')}" required></div><button class="btn primary" type="submit">Start betting</button></form>`;
+  } else {
+    const st = punterStats(pid), pz = prizes(), nextP = pz.find(x => x.pts > st.pts), m = openBetMatch(), cur = match().cur;
+    const last = (match().history || []).find(h => !h.bye && myBet(h.id, pid)), lo = last && betOutcome(last, myBet(last.id, pid));
+    const tside = (x, k) => { const t = tm(k === 'a' ? x.ta : x.tb); return `<span class="bt-name">${t.wildcard ? '<small class="wild-tag">Wildcards</small>' : ''}${esc(t.name)}</span><span class="bt-m">${t.members.map(id => esc(bl(id).name)).join(' · ')}</span>`; };
+    body = `<div class="live-me"><div class="avatar">${esc(initials(p.name))}</div><div style="min-width:0"><b>${esc(p.name)}</b><span class="team-meta">${st.right}/${st.n} right · ${st.shots} shot${st.shots === 1 ? '' : 's'}</span></div><span class="live-pts num">${st.pts}<small>pts</small></span></div>
+      ${nextP ? `<div class="prize-bar"><span class="lbl">${nextP.pts - st.pts} pts to ${esc(nextP.prize)}</span><div class="meter"><span style="width:${Math.min(100, st.pts / nextP.pts * 100)}%"></span></div></div>` : pz.length ? `<div class="note"><p>You've reached every prize. Collect from the host.</p></div>` : ''}
+      ${lo ? `<div class="verdict ${lo.won ? 'win' : 'lose'}" style="padding-block:6px 14px"><p class="eyebrow">Last bet · ${esc(tm(last.ta).name)} vs ${esc(tm(last.tb).name)}</p><h2 style="font-size:34px">${lo.won ? 'Winner! +' + lo.pts : 'Wrong. Take your shot.'}</h2>${!lo.won && lo.pts ? `<p class="muted" style="margin:0">Side bet still earned +${lo.pts}.</p>` : ''}</div>` : ''}
+      ${m ? (() => { const b = myBet(m.id, pid) || {}, q = sideQ(m.id), tot = betsFor(m.id), na = tot.filter(x => x.win === 'a').length;
+        return `<div class="plate form"><p class="eyebrow">${m === cur ? 'About to start' : 'Next match'}${m.label ? ' · ' + esc(m.label) : ''}${(tm(m.ta).wildcard || tm(m.tb).wildcard) ? ' · double points' : ''}${m.bribed ? ' · bribed: double points' : ''}</p>
+          <span class="lbl">Who wins?</span>
+          <div class="bet-teams"><button class="opt ${b.win === 'a' ? 'picked' : ''}" data-act="bet-win" data-mid="${esc(m.id)}" data-w="a">${tside(m, 'a')}</button><button class="opt ${b.win === 'b' ? 'picked' : ''}" data-act="bet-win" data-mid="${esc(m.id)}" data-w="b">${tside(m, 'b')}</button></div>
+          <span class="lbl">Side bet · +2 · ${esc(q.q)}</span>
+          <div class="row"><button class="btn small ${b.side === 'yes' ? 'primary' : ''}" data-act="bet-side" data-mid="${esc(m.id)}" data-v="yes">Yes</button><button class="btn small ${b.side === 'no' ? 'primary' : ''}" data-act="bet-side" data-mid="${esc(m.id)}" data-v="no">No</button>${b.side ? `<button class="btn small ghost" data-act="bet-side" data-mid="${esc(m.id)}" data-v="">Skip</button>` : ''}</div>
+          <p class="muted" style="margin:0;font-size:14px">${b.win ? 'Bet saved. You can change it until the first point is scored.' : 'Bets lock when the first point is scored.'} ${tot.length} bet${tot.length === 1 ? '' : 's'} in · ${tot.length ? Math.round(na / tot.length * 100) + '% on ' + esc(tm(m.ta).name) : 'be the first'}.</p></div>`; })()
+      : cur && !cur.winner ? `<div class="verdict"><h1>Bets locked</h1><p class="muted">A match is under way. The next one opens here.</p></div>` : `<div class="verdict"><h1>No match queued</h1><p class="muted">Bets open as soon as the next match is drawn.</p></div>`}
+      <p class="muted" style="font-size:14px;margin-top:18px">Right winner +2 (underdog +3) · side bet +2 · Wildcard or bribed matches double · wrong winner: take a shot (non-alcoholic option on the table).</p>
+      <button class="btn ghost small" data-act="punter-out">Not ${esc(p.name)}? Switch</button>`;
+  }
+  return `${topbar('bet')}<main class="wrap narrow">${body}</main>`;
+}
+function betsTV() {
+  const rows = leaderRows(8), pz = prizes(), m = openBetMatch(), top = Math.max(1, ...rows.map(r => r.pts), ...pz.map(x => x.pts));
+  return `<div class="bets-tv"><div class="bets-left"><p class="sub">Audience betting</p>
+      ${m ? `<div class="big" style="font-size:clamp(40px,8vh,110px)">${esc(tm(m.ta).name)} <em>vs</em> ${esc(tm(m.tb).name)}</div><div class="launch">Bets open</div>` : '<div class="big">Bets <em>closed</em></div>'}
+      <div class="qr-box" style="width:min(30vh,26vw)">${qrSvg(linkTo('bet'))}</div><p class="join-url">${esc(linkTo('bet').replace(/^https?:\/\//, ''))}</p></div>
+    <div class="board">${rows.map((r, i) => `<div class="brow ${i === 0 ? 'lead' : ''}"><span class="brank num">${pad(i + 1)}</span><div class="bname"><b>${esc(r.p.name)}</b><small>${r.right}/${r.n} right · ${r.shots} shots</small><div class="bbar"><span style="width:${r.pts / top * 100}%"></span></div></div><span class="bpts num">${r.pts}</span></div>`).join('') || '<p class="sub">No punters yet. Scan to join.</p>'}
+      <p class="sub" style="font-size:clamp(12px,1.8vh,20px)">${pz.map(x => `${x.pts} pts: ${esc(x.prize)}`).join(' · ')}</p></div></div>`;
+}
+function adminBetting() {
+  const rows = leaderRows(200), pz = prizes();
+  return `<div class="section-head"><div><p class="eyebrow">Audience bets on every match · scored automatically</p><h2>Betting</h2></div><div class="row"><button class="btn small" data-act="copy-bet">Copy betting link</button><button class="btn small ghost" data-act="arena-screen" data-s="bets">Show on TV</button></div></div>
+  <div class="cards2">
+    <div class="plate form"><h3 style="font-size:28px">Rules</h3><p style="margin:0">Right winner <b>+2</b> (underdog <b>+3</b>) · side bet <b>+2</b> · Wildcard matches and Bribed matches <b>double</b> · wrong winner: <b>take a shot</b>. Bets lock at the first point. The TV winner screen shows who has to pay up.</p></div>
+    <form class="plate form" data-form="prizes"><h3 style="font-size:28px">Prizes</h3>
+      ${[0, 1, 2].map(i => `<div class="grid2" style="grid-template-columns:90px 1fr"><div class="field"><label for="f-pz-p${i}">Points</label><input id="f-pz-p${i}" type="number" min="1" value="${pz[i] ? pz[i].pts : ''}"></div><div class="field"><label for="f-pz-n${i}">Prize</label><input id="f-pz-n${i}" type="text" value="${pz[i] ? esc(pz[i].prize) : ''}"></div></div>`).join('')}
+      <button class="btn primary small" type="submit">Save prizes</button></form>
+  </div>
+  <div class="tablewrap" style="margin-top:14px"><table><thead><tr><th>#</th><th>Punter</th><th>Points</th><th>Right</th><th>Shots</th><th>Prize reached</th><th></th></tr></thead><tbody>
+  ${rows.map((r, i) => { const got = pz.filter(x => r.pts >= x.pts).pop(); return `<tr><td class="num">${i + 1}</td><td>${esc(r.p.name)}</td><td class="num">${r.pts}</td><td class="num">${r.right}/${r.n}</td><td class="num">${r.shots}</td><td>${got ? esc(got.prize) : '—'}</td><td><button class="btn small danger" data-act="punter-del" data-id="${esc(r.p.id)}" data-confirm="Remove?">Remove</button></td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">No punters yet. Share the betting link or show the QR on the TV.</td></tr>'}
+  </tbody></table></div>`;
+}
+
+/* ---------- WILDCARDS ---------- */
+const CHAOS = {
+  shuffle: { name: 'Shuffle', target: 'team', text: 'Choose a team. In their next match they launch in reverse order.' },
+  hex: { name: 'Hex', target: 'team', text: 'Choose a team. In their next match, their Spin finishes score 0.' },
+  sabotage: { name: 'Sabotage', target: 'blader', text: 'Choose a Blader and name one part on their Bey. They must swap it for a different part before their next match.' },
+  bribe: { name: 'Bribe', target: 'match', text: 'The next match pays double on every audience bet.' }
+};
+const bans = () => Store.state.bans || [];
+const chaos = () => Store.state.chaos || defaultChaos();
+const bansOf = id => bans().filter(b => b.blader === id);
+function wildPanel() {
+  const w = wildTeam(); if (!w) return `<div class="plate form"><h3 style="font-size:28px">Wildcards</h3><p class="muted" style="margin:0">No Wildcard team yet. Set one in the Teams tab.</p></div>`;
+  const c = chaos(), m = match(), others = regTeams(), last = (m.history || []).find(h => h.wild && !h.bye);
+  const beaten = last && last.winner === w.id ? tm(last.ta === w.id ? last.tb : last.ta) : null;
+  const tOpt = `<option value="">Choose</option>${others.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}`;
+  const bOpt = `<option value="">Choose Blader</option>${bladers().filter(b => !isWild(b.id)).map(b => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}`;
+  return `<div class="plate form wildplate"><h3 style="font-size:28px">Wildcards · ${esc(w.name)}</h3>
+    <div class="row"><div class="field" style="min-width:150px"><label for="f-wvs">Challenge</label><select id="f-wvs">${tOpt}</select></div><button class="btn small primary" data-act="w-challenge">Play next</button></div>
+    ${beaten ? `<div class="note warn"><p>${esc(w.name)} beat ${esc(beaten.name)}. Ban one part for each of them:</p>${beaten.members.map(id => `<div class="row" style="flex-wrap:nowrap"><span style="min-width:80px">${esc(bl(id).name)}</span><input type="text" id="f-ban-${esc(id)}" placeholder="Part name" value=""><button class="btn small" data-act="w-ban" data-id="${esc(id)}">Ban</button></div>`).join('')}</div>` : ''}
+    <span class="lbl">Chaos cards · one use each</span>
+    <div class="chaos-list">${Object.entries(CHAOS).map(([k, x]) => `<div class="chaos-item ${c.used[k] ? 'used' : ''}"><b>${x.name}</b><span>${esc(x.text)}</span>${c.used[k] ? `<span class="chip">Used${c.used[k].label ? ' · ' + esc(c.used[k].label) : ''}</span> <button class="btn small ghost" data-act="w-unuse" data-k="${k}">Undo</button>` : `<div class="row" style="flex-wrap:nowrap">${x.target === 'team' ? `<select id="f-ch-${k}" aria-label="Target team">${tOpt}</select>` : x.target === 'blader' ? `<select id="f-ch-${k}" aria-label="Target Blader">${bOpt}</select><input type="text" id="f-chp-${k}" placeholder="Part" style="max-width:110px">` : ''}<button class="btn small" data-act="w-play" data-k="${k}">Play</button></div>`}</div>`).join('')}</div>
+    <span class="lbl">Banned parts today · ${bans().length}</span>
+    <ol class="mq">${bans().map(b => `<li><span><b>${esc(bl(b.blader).name)}</b> can't use ${esc(b.part)}</span><button class="btn small danger" data-act="w-unban" data-id="${esc(b.id)}" aria-label="Lift ban">✕</button></li>`).join('') || '<li class="muted">None yet</li>'}</ol>
+    <div class="row" style="flex-wrap:nowrap"><select id="f-ban-any" aria-label="Blader">${bOpt}</select><input type="text" id="f-ban-anyp" placeholder="Part"><button class="btn small" data-act="w-ban-any">Add ban</button></div></div>`;
+}
+async function playChaos(k) {
+  const x = CHAOS[k], sel = $('#f-ch-' + k), c = chaos();
+  let label = '', target = '';
+  if (x.target === 'team') {
+    target = sel.value; if (!target) { toast('Choose a team first.', 'bad'); return; }
+    label = tm(target).name;
+    await Store.set('teams', teams().map(t => t.id === target ? { ...t, [k === 'shuffle' ? 'shuffled' : 'hexed']: true } : t));
+  } else if (x.target === 'blader') {
+    target = sel.value; const part = $('#f-chp-' + k).value.trim();
+    if (!target) { toast('Choose a Blader first.', 'bad'); return; }
+    label = bl(target).name + (part ? ': ' + part : '');
+  } else {
+    const m = match();
+    if (m.cur && !m.cur.winner && !(m.cur.log || []).length) { await saveMatch({ ...m, cur: { ...m.cur, bribed: true } }); label = tm(m.cur.ta).name + ' vs ' + tm(m.cur.tb).name; }
+    else if ((m.queue || []).length) { const q = m.queue.slice(); q[0] = { ...q[0], bribed: true }; await saveMatch({ ...m, queue: q }); label = tm(q[0].ta).name + ' vs ' + tm(q[0].tb).name; }
+    else { toast('Queue a match first.', 'bad'); return; }
+  }
+  await Store.set('chaos', { used: { ...c.used, [k]: { label, at: Date.now() } }, show: { k, label, at: Date.now() } });
+  toast(`${x.name} played on ${label}`);
+}
+function chaosOverlay() {
+  const sh = chaos().show; if (!sh || ago(sh.at) > 9000 || !CHAOS[sh.k]) return '';
+  const x = CHAOS[sh.k];
+  return `<div class="chaos-show"><p class="sub">Wildcard interference</p><div class="big">${esc(x.name)}</div><p class="chaos-target">${esc(sh.label)}</p><p class="chaos-text">${esc(x.text)}</p></div>`;
 }
 
 /* ---------- CHALLENGES ---------- */
@@ -1135,6 +1299,8 @@ function viewArena() {
   let stage;
   if (a.screen === 'match') {
     stage = matchTV();
+  } else if (a.screen === 'bets') {
+    stage = betsTV();
   } else if (a.screen === 'standings') {
     stage = standingsTV();
   } else if (a.screen === 'live') {
@@ -1154,16 +1320,17 @@ function viewArena() {
       <div class="corner-qr"><div class="qr-mini">${qrSvg(linkTo('play'))}</div><span class="k">Scan to do<br>your Blader profile</span></div>`;
   }
   const host = adminOk() && a.screen === 'match' && local.get('hideCtl') !== '1';
-  return `<div class="arena ${host ? 'with-ctl' : ''}"><div class="arena-top"><a class="brand" href="#" aria-label="Home">${LOGO}<b>${esc(S().eventName)}</b></a><span class="k">${Store.mode === 'live' ? 'Live' : 'This device'}</span></div><div class="stage">${stage}</div>
+  return `<div class="arena ${host ? 'with-ctl' : ''}"><div class="arena-top"><a class="brand" href="#" aria-label="Home">${LOGO}<b>${esc(S().eventName)}</b></a><span class="k">${Store.mode === 'live' ? 'Live' : 'This device'}</span></div><div class="stage">${stage}</div>${chaosOverlay()}
     ${host ? `<div class="arena-ctl">${matchControls()}</div>` : ''}
     <div class="arena-tools"><button class="btn small ghost" data-act="fullscreen">Full screen</button>${adminOk() && a.screen === 'match' ? `<button class="btn small ghost" data-act="toggle-ctl">${host ? 'Hide controls' : 'Show controls'}</button>` : ''}<a class="btn small ghost" href="#admin">Admin</a></div></div>`;
 }
 let arenaTimer = null;
 function scheduleArenaRefresh() {
   clearTimeout(arenaTimer);
-  const cur = match().cur; if (!cur) return;
+  const cur = match().cur || { log: [] };
   const last = (cur.log || []).slice(-1)[0];
-  const waits = [last ? 3600 - ago(last.at) : -1, cur.wonAt ? 8100 - ago(cur.wonAt) : -1].filter(x => x > 0);
+  const sh = chaos().show;
+  const waits = [last ? 3600 - ago(last.at) : -1, cur.wonAt ? 8100 - ago(cur.wonAt) : -1, sh ? 9100 - ago(sh.at) : -1].filter(x => x > 0);
   if (waits.length) arenaTimer = setTimeout(() => { if (route() === 'arena') changed(); }, Math.min(...waits));
 }
 let wake = null;
@@ -1316,6 +1483,22 @@ const actions = {
   'ch-edit': el => { const i = +el.dataset.i; openModal({ type: 'ch', index: i, draft: { ...challenges()[i] } }); },
   'ch-save': async () => { const cs = challenges().slice(), i = ui.modal.index; cs[i] = { ...cs[i], title: $('#f-cht').value.trim() || cs[i].title, box: $('#f-chb').value, how: $('#f-chh').value.trim() }; await Store.set('challenges', cs); closeModal(); toast('Challenge saved'); },
   'ch-restore': async () => { await Store.set('challenges', defaultChallenges()); toast('Default challenges restored'); },
+  'team-wild': async el => { const id = el.dataset.id; await Store.set('teams', teams().map(t => ({ ...t, wildcard: t.id === id ? !t.wildcard : false }))); },
+  'w-challenge': async () => {
+    const w = wildTeam(), id = $('#f-wvs').value; if (!w || !id) { toast('Choose a team to challenge.', 'bad'); return; }
+    const m = match(); await saveMatch({ ...m, queue: [{ id: uid(), ta: w.id, tb: id, round: '', label: 'Wildcard challenge', target: 7 }].concat(m.queue || []) });
+    toast(`${w.name} challenge ${tm(id).name}: queued next`);
+  },
+  'w-ban': async el => { const id = el.dataset.id, part = $('#f-ban-' + id).value.trim(); if (!part) { toast('Type the part to ban.', 'bad'); return; } await Store.set('bans', bans().concat({ id: uid(), blader: id, part, at: Date.now() })); toast(`${bl(id).name} can't use ${part} today`); },
+  'w-ban-any': async () => { const id = $('#f-ban-any').value, part = $('#f-ban-anyp').value.trim(); if (!id || !part) { toast('Choose a Blader and type the part.', 'bad'); return; } await Store.set('bans', bans().concat({ id: uid(), blader: id, part, at: Date.now() })); },
+  'w-unban': async el => Store.set('bans', bans().filter(b => b.id !== el.dataset.id)),
+  'w-play': el => playChaos(el.dataset.k),
+  'w-unuse': async el => { const c = chaos(), used = { ...c.used }; delete used[el.dataset.k]; await Store.set('chaos', { ...c, used }); },
+  'bet-win': async el => { const pid = local.get('punter'), mid = el.dataset.mid, cur = match().cur; if (!pid) return; if (cur && cur.id === mid && (cur.log || []).length) { toast('Bets are locked for this match.', 'bad'); return; } await Store.set(`bet:${mid}:${pid}`, { ...(myBet(mid, pid) || {}), win: el.dataset.w, at: Date.now() }); toast('Bet saved'); },
+  'bet-side': async el => { const pid = local.get('punter'), mid = el.dataset.mid, cur = match().cur; if (!pid) return; if (cur && cur.id === mid && (cur.log || []).length) { toast('Bets are locked for this match.', 'bad'); return; } await Store.set(`bet:${mid}:${pid}`, { ...(myBet(mid, pid) || {}), side: el.dataset.v, at: Date.now() }); },
+  'punter-out': () => { local.set('punter', null); render(); },
+  'punter-del': async el => { const id = el.dataset.id; for (const k of Object.keys(Store.state.bets)) if (k.endsWith(':' + id)) await Store.del('bet:' + k); await Store.del('punter:' + id); },
+  'copy-bet': () => copyText(linkTo('bet'), 'Betting link copied'),
   't-round': makeRound,
   't-final': makeFinal,
   't-rounds': el => Store.set('tourney', { ...tourney(), rounds: +el.dataset.n }),
@@ -1324,8 +1507,8 @@ const actions = {
   'toggle-ctl': () => { local.set('hideCtl', local.get('hideCtl') === '1' ? null : '1'); render(); },
   'fullscreen': () => { try { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); } catch {} },
 
-  'backup': () => download('Baeblade_Backup_' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify({ app: 'baeblade-academy', savedAt: new Date().toISOString(), settings: S(), questions: questions(), charq: charQs(), liveq: liveQs(), match: match(), tourney: tourney(), challenges: challenges(), teams: teams(), arena: arena(), bladers: bladers() }, null, 2), 'application/json'),
-  'wipe': async () => { for (const b of bladers()) await Store.del('blader:' + b.id); for (const k of Object.keys(Store.state.answers)) await Store.del('ans:' + k); for (const k of Object.keys(Store.state.joins)) await Store.del('join:' + k); await Store.set('teams', []); await Store.set('arena', defaultArena()); await Store.set('match', defaultMatch()); await Store.set('tourney', defaultTourney()); toast('Roster and teams cleared'); },
+  'backup': () => download('Baeblade_Backup_' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify({ app: 'baeblade-academy', savedAt: new Date().toISOString(), settings: S(), questions: questions(), charq: charQs(), liveq: liveQs(), match: match(), tourney: tourney(), challenges: challenges(), bans: bans(), chaos: chaos(), punters: punters(), bets: Store.state.bets, teams: teams(), arena: arena(), bladers: bladers() }, null, 2), 'application/json'),
+  'wipe': async () => { for (const b of bladers()) await Store.del('blader:' + b.id); for (const k of Object.keys(Store.state.answers)) await Store.del('ans:' + k); for (const k of Object.keys(Store.state.joins)) await Store.del('join:' + k); await Store.set('teams', []); await Store.set('arena', defaultArena()); await Store.set('match', defaultMatch()); await Store.set('tourney', defaultTourney()); await Store.set('bans', []); await Store.set('chaos', defaultChaos()); toast('Roster and teams cleared'); },
 
   'modal-close': () => closeModal(),
   'modal-bg': (el, e) => { if (e.target === el) closeModal(); },
@@ -1386,6 +1569,13 @@ document.addEventListener('submit', async e => {
     if (v === S().adminPin) { local.set('admin', v); render(); } else { toast('Wrong admin PIN.', 'bad'); $('#f-adminpin').value = ''; }
   } else if (f === 'text-answer') {
     const v = clean($('#f-typed').value); document.activeElement.blur(); await answer(v);
+  } else if (f === 'punter') {
+    const name = clean($('#f-punter').value).slice(0, 24); if (!name) return;
+    const id = 'P' + uid(); await Store.set('punter:' + id, { id, name, at: new Date().toISOString() });
+    local.set('punter', id); document.activeElement.blur(); render();
+  } else if (f === 'prizes') {
+    const list = [0, 1, 2].map(i => ({ pts: parseInt($('#f-pz-p' + i).value, 10), prize: $('#f-pz-n' + i).value.trim() })).filter(x => x.pts > 0 && x.prize);
+    await Store.set('settings', { ...S(), prizes: list }); document.activeElement.blur(); toast('Prizes saved');
   } else if (f === 'selfjoin') {
     const name = $('#f-selfname').value.trim(); if (!name) return;
     const dup = bladers().find(b => b.name.toLowerCase() === name.toLowerCase());

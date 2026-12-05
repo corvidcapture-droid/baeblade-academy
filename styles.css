@@ -508,3 +508,40 @@ body[data-view="arena"] { overflow: hidden; }
 .ch h3 { font-size: 30px; }
 .ch p { margin: 0; font-size: 15px; }
 .ch-reward { color: var(--muted); }
+
+/* ---------- wildcards ---------- */
+:root { --wild: #ff2d55; --wild-dim: #ff2d5522; }
+.team.wild { border-color: var(--wild); background: linear-gradient(180deg, #2a0a12, var(--panel)); }
+.wild-tag { display: inline-block; font: 700 11px/1 var(--f-hud); letter-spacing: .14em; text-transform: uppercase; color: #fff; background: var(--wild); padding: 5px 8px; margin-right: 8px; vertical-align: middle; }
+.hex-tag { font: 700 .35em/1 var(--f-hud); letter-spacing: .14em; color: #c084fc; border: 1px solid #c084fc; padding: 4px 6px; vertical-align: middle; }
+.wildplate { border-color: var(--wild); }
+.chaos-list { display: grid; gap: 8px; }
+.chaos-item { display: grid; gap: 6px; padding: 10px; background: var(--panel-2); border: 1px solid var(--line); border-left: 3px solid var(--wild); }
+.chaos-item span { font-size: 14px; color: var(--muted); }
+.chaos-item.used { opacity: .55; }
+.wildmatch .mp:has(.wild-tag) { border-color: var(--wild); }
+.ban-call { margin: 0; position: relative; z-index: 1; font: 700 clamp(16px, 2.4vh, 28px)/1.3 var(--f-hud); color: var(--wild); letter-spacing: .06em; text-transform: uppercase; max-width: 80vw; }
+.chaos-show { position: absolute; inset: 0; z-index: 8; display: grid; place-content: center; justify-items: center; gap: 2vh; text-align: center; background: radial-gradient(circle at 50% 50%, #3a0612, #050a06 70%); animation: winIn .5s ease-out both; }
+.chaos-show .big { color: var(--wild); font-size: clamp(80px, 22vh, 300px); animation: slam .8s cubic-bezier(.2,.8,.2,1) .1s both; text-shadow: 0 0 40px #ff2d5588; }
+.chaos-target { margin: 0; font: 800 clamp(28px, 6vh, 80px)/1 var(--f-display); text-transform: uppercase; }
+.chaos-text { margin: 0; max-width: 60vw; font-size: clamp(16px, 2.8vh, 34px); color: var(--muted); }
+.wild-arch b { color: var(--wild) !important; }
+.banned { margin: 8px 0 0; color: var(--wild); font-size: 14px; font-weight: 600; }
+/* ---------- betting ---------- */
+.bet-teams { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.bet-teams .opt { display: grid; gap: 4px; align-content: start; clip-path: none; min-height: 84px; }
+.bt-name { font: 800 24px/1 var(--f-display); text-transform: uppercase; }
+.bt-m { font-size: 13px; color: var(--muted); font-weight: 400; }
+.prize-bar { display: grid; gap: 6px; margin-bottom: 14px; }
+.prize-bar .meter { max-width: none; }
+.payup { position: relative; z-index: 1; display: grid; gap: .8vh; justify-items: center; padding: 1.4vh 2vw; border: 1px dashed var(--wild); }
+.payup b { font: 700 clamp(16px, 2.6vh, 32px)/1.2 var(--f-hud); color: var(--wild); text-transform: uppercase; letter-spacing: .04em; }
+.bets-tv { display: grid; grid-template-columns: auto 1fr; gap: 4vw; align-items: center; width: 100%; }
+.bets-left { display: grid; gap: 2vh; justify-items: center; text-align: center; }
+.bets-left .big em { color: var(--x); font-style: normal; }
+@media (max-width: 760px) { .bet-teams { grid-template-columns: 1fr; } .bets-tv { grid-template-columns: 1fr; } }
+
+.winner.wildwin { background: radial-gradient(circle at 50% 45%, #3a0612, #050a06 62%); }
+.winner.wildwin .rays { background: repeating-conic-gradient(#ff2d5524 0 8deg, transparent 8deg 20deg); }
+.winner.wildwin .big { color: var(--wild); }
+.winner.wildwin .avatar.xl { box-shadow: 0 0 60px var(--wild); }

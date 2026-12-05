@@ -46,8 +46,10 @@ You need two free accounts. Guests need none.
 2. **Teams** tab → **Generate groups** (one of each level where possible; move people with the dropdowns). **Arena control → Reveal next team** for the dramatic reveal.
 3. **Teams** tab → each team's launch order is the number next to each name; use ↑ to change it.
 4. **Tournament** tab → **Draw round 1** (Swiss: random first round, later rounds pair similar records, no rematches). **Start next match**; score team vs team with Spin +1, Burst +2, Over +2, Extreme +3 while Bladers rotate in launch order (A1 v B1, A2 v B2, A3 v B3, repeat). First to 7. **Undo last** fixes mistakes; the whole winning team appears on the winner screen. After 2 or 3 rounds, **Queue the final** (top two, also first to 7). The same buttons appear under the arena screen wherever Admin is unlocked.
-5. **Challenges** tab → optional side challenges and their rewards; pick the winning team when one is played.
-6. **Team quiz** tab (works from your phone) → **Open quiz lobby on TV** → guests scan → **Start question 1** → **Reveal answer** → **Show leaderboard** → **Next question** … → **Final results**.
+5. **Wildcards** → in **Teams**, put the three in one group and press **Make Wildcard team** (they sit outside the Swiss rounds). In **Tournament → Wildcards**: queue a Wildcard challenge against any team (plays next), ban a part for each beaten Blader, and play the 4 chaos cards (Shuffle and Hex apply automatically to the target's next match; Bribe doubles bets on the next match). Each card shows on the TV.
+6. **Betting** tab → share the betting link or show the **Betting** screen (QR) on the TV. Audience bets on every match from their phones; points, shots and prizes are worked out automatically.
+7. **Challenges** tab → optional side challenges and their rewards; pick the winning team when one is played.
+8. **Team quiz** tab (works from your phone) → **Open quiz lobby on TV** → guests scan → **Start question 1** → **Reveal answer** → **Show leaderboard** → **Next question** … → **Final results**.
 
 Scoring: a correct answer is worth 500–1000 points (faster = more). Teams are ranked by average points per member, so a team of 4 isn't unfairly ahead of a team of 3.
 
