@@ -1107,7 +1107,7 @@ function matchControls(onTv) {
     <div class="mc-btns">${Object.entries(FINISH).map(([f, x]) => `<button class="btn small fin fin-${f}" data-act="m-score" data-side="${k}" data-kind="${f}" ${cur.winner || rOpen ? 'disabled' : ''}>${x.name.replace(' finish', '')} <b>+${x.pts}</b></button>`).join('')}<button class="btn small ghost" data-act="m-bonus" data-side="${k}" data-n="1" ${cur.winner ? 'disabled' : ''} title="Extra points from a perk">Perk <b>+1</b></button>${(cur.adj || {})[k] ? `<button class="btn small ghost" data-act="m-bonus" data-side="${k}" data-n="-1" title="Remove a perk point">−1</button>` : ''}</div></div>`; };
   return `<div class="mc">
     <div class="row spread"><span class="mc-round">Every match: first to 7</span>
-    <div class="row"><button class="btn small ghost" data-act="m-undo" ${cur && (cur.log || []).length ? '' : 'disabled'}>Undo last</button><button class="btn small ${cur && cur.winner || !cur ? 'primary' : ''}" data-act="m-next" ${(m.queue || []).length ? '' : 'disabled'}>${cur ? 'Next match' : 'Start next match'}</button></div></div>
+    <div class="row">${cur && !cur.winner && !(cur.log || []).length ? (cur.betsClosed ? '<button class="btn small ghost" data-act="m-open-bets">Reopen bets</button>' : `<button class="btn small" data-act="m-close-bets">Close bets · ${betsFor(cur.id).length} in</button>`) : ''}<button class="btn small ghost" data-act="m-undo" ${cur && (cur.log || []).length ? '' : 'disabled'}>Undo last</button><button class="btn small ${cur && cur.winner || !cur ? 'primary' : ''}" data-act="m-next" ${(m.queue || []).length ? '' : 'disabled'}>${cur ? 'Next match' : 'Start next match'}</button></div></div>
     ${cur ? `<p class="mc-round">${esc(cur.label || cur.round || 'Match')}${cur.hexA || cur.hexB ? ' · Hex active' : ''}${cur.bribed ? ' · Bribed' : ''} · battle ${pad((cur.log || []).length + (cur.winner ? 0 : 1))}</p>${reshPanel(cur, onTv)}<div class="mc-sides">${side('a')}${side('b')}</div>${cur.winner ? `<p class="mc-win">🏆 ${esc(tm(cur[cur.winner === 'a' ? 'ta' : 'tb']).name)} wins ${scoreOf(cur)[cur.winner]}–${scoreOf(cur)[cur.winner === 'a' ? 'b' : 'a']}</p>` : ''}` : '<p class="muted" style="margin:0">No match running. Draw a round below, then press Start.</p>'}
   </div>`;
 }
@@ -1170,11 +1170,18 @@ function standingsTV() {
 // Punters bet on the next match before its first point. Right winner: +2 (+3 if the underdog won).
 // Side bet right: +2. Wildcard matches and Bribed matches double the points (both: x4). Wrong winner = take a shot.
 const SIDE_QS = [
-  { k: 'xt', q: 'Will there be an Extreme finish?', yes: h => h.xt },
-  { k: 'close', q: 'Will the losing team reach 4 points or more?', yes: h => h.lose >= 4 },
-  { k: 'spin1', q: 'Will the first point be a Spin finish?', yes: h => h.first === 'spin' }
+  { k: 'f-spin', q: 'Will the first point be a Spin finish?', yes: h => h.first === 'spin' },
+  { k: 'f-burst', q: 'Will the first point be a Burst finish?', yes: h => h.first === 'burst' },
+  { k: 'f-over', q: 'Will the first point be an Over finish?', yes: h => h.first === 'over' },
+  { k: 'f-xt', q: 'Will the first point be an Extreme finish?', yes: h => h.first === 'xtreme' },
+  { k: 'xt', q: 'Will there be an Extreme finish at any point?', yes: h => h.xt },
+  { k: 'close', q: 'Will the losing team reach 4 points or more?', yes: h => h.lose >= 4 }
 ];
-const sideQ = id => SIDE_QS[[...String(id)].reduce((a, c) => a + c.charCodeAt(0), 0) % SIDE_QS.length];
+// each match gets its own random side question, fixed once the match is drawn (same for everyone)
+const sideQ = (id, k) => SIDE_QS.find(x => x.k === k) || SIDE_QS[[...String(id)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % SIDE_QS.length];
+// bets on a match close when the host presses Close bets or the first point is scored
+const betsOpenFor = mid => { const cur = match().cur; return !(cur && cur.id === mid && (cur.winner || cur.betsClosed || (cur.log || []).length)); };
+const betDraft = mid => { try { return JSON.parse(local.get('betdraft:' + mid) || '{}'); } catch { return {}; } };
 const punters = () => Object.values(Store.state.punters).sort((a, b) => String(a.at).localeCompare(String(b.at)));
 const betsFor = mid => Object.entries(Store.state.bets).filter(([k]) => k.startsWith(mid + ':')).map(([k, v]) => ({ pid: k.slice(mid.length + 1), ...v }));
 const myBet = (mid, pid) => Store.state.bets[mid + ':' + pid];
@@ -1183,7 +1190,7 @@ function betOutcome(h, b) {
   const won = (b.win === 'a' ? h.ta : h.tb) === h.winner;
   const mult = (h.wild ? 2 : 1) * (h.bribed ? 2 : 1);
   let pts = won ? ((h.dog && b.win === h.dog) ? 3 : 2) : 0;
-  const q = sideQ(h.id), sideRight = b.side ? (b.side === 'yes') === !!q.yes(h) : null;
+  const q = sideQ(h.id, b.sq), sideRight = b.side ? (b.side === 'yes') === !!q.yes(h) : null;
   if (sideRight) pts += 2;
   return { won, sideRight, pts: pts * mult, shot: !won };
 }
@@ -1199,7 +1206,7 @@ const betsBy = pid => Object.entries(Store.state.bets).filter(([k, v]) => k.ends
 const playsIn = (p, x) => { const t = p && p.blader && teamOf(p.blader); return !!(t && x && (x.ta === t.id || x.tb === t.id)); };
 function openBetMatch() {
   const m = match(), cur = m.cur;
-  if (cur && !cur.winner && !(cur.log || []).length) return cur;
+  if (cur && betsOpenFor(cur.id)) return cur;
   return (m.queue || [])[0] || null;
 }
 function payUpStrip(mid) {
@@ -1233,14 +1240,18 @@ function viewBet() {
       ${lo ? `<div class="verdict ${lo.won ? 'win' : 'lose'}" style="padding-block:6px 14px"><p class="eyebrow">Last bet · ${esc(tm(last.ta).name)} vs ${esc(tm(last.tb).name)}</p><h2 style="font-size:34px">${lo.won ? 'Winner! +' + lo.pts : 'Wrong. Take your shot.'}</h2>${!lo.won && lo.pts ? `<p class="muted" style="margin:0">Side bet still earned +${lo.pts}.</p>` : ''}</div>` : ''}
       ${m && playsIn(p, m) ? `<div class="verdict"><h1>You're playing</h1><p class="muted">You can't bet on a match your own team is in. Good luck out there.</p></div>`
       : m && !myBet(m.id, pid) && used >= cap ? `<div class="verdict"><h1>All ${cap} bets placed</h1><p class="muted">Everyone gets ${cap} bets. Sit back and watch them play out.</p></div>`
-      : m ? (() => { const b = myBet(m.id, pid) || {}, q = sideQ(m.id), tot = betsFor(m.id), na = tot.filter(x => x.win === 'a').length;
-        return `<div class="plate form"><p class="eyebrow">${m === cur ? 'About to start' : 'Next match'}${m.label ? ' · ' + esc(m.label) : ''}${(tm(m.ta).wildcard || tm(m.tb).wildcard) ? ' · double points' : ''}${m.bribed ? ' · bribed: double points' : ''}</p>
+      : m ? (() => { const locked = myBet(m.id, pid), b = locked || betDraft(m.id), q = sideQ(m.id), tot = betsFor(m.id), na = tot.filter(x => x.win === 'a').length, tn = k => esc(tm(k === 'a' ? m.ta : m.tb).name);
+        const head = `<p class="eyebrow">${m === cur ? 'About to start' : 'Next match'}${m.label ? ' · ' + esc(m.label) : ''}${(tm(m.ta).wildcard || tm(m.tb).wildcard) ? ' · double points' : ''}${m.bribed ? ' · bribed: double points' : ''}</p>`;
+        const crowd = `${tot.length} bet${tot.length === 1 ? '' : 's'} locked in · ${tot.length ? Math.round(na / tot.length * 100) + '% on ' + tn('a') : 'be the first'}.`;
+        if (locked) return `<div class="plate form bet-locked">${head}<span class="lbl">Locked in</span><h2 style="font-size:34px;margin:0">${tn(locked.win)} to win</h2><p style="margin:0">${esc(sideQ(m.id, locked.sq).q)} <b>${locked.side ? (locked.side === 'yes' ? 'Yes' : 'No') : 'No side bet'}</b></p><p class="muted" style="margin:0;font-size:14px">Locked bets can't be changed. ${crowd}</p></div>`;
+        return `<div class="plate form">${head}
           <span class="lbl">Who wins?</span>
           <div class="bet-teams"><button class="opt ${b.win === 'a' ? 'picked' : ''}" data-act="bet-win" data-mid="${esc(m.id)}" data-w="a">${tside(m, 'a')}</button><button class="opt ${b.win === 'b' ? 'picked' : ''}" data-act="bet-win" data-mid="${esc(m.id)}" data-w="b">${tside(m, 'b')}</button></div>
           <span class="lbl">Side bet · +2 · ${esc(q.q)}</span>
-          <div class="row"><button class="btn small ${b.side === 'yes' ? 'primary' : ''}" data-act="bet-side" data-mid="${esc(m.id)}" data-v="yes">Yes</button><button class="btn small ${b.side === 'no' ? 'primary' : ''}" data-act="bet-side" data-mid="${esc(m.id)}" data-v="no">No</button>${b.side ? `<button class="btn small ghost" data-act="bet-side" data-mid="${esc(m.id)}" data-v="">Skip</button>` : ''}</div>
-          ${b.win ? `<button class="btn small ghost" data-act="bet-cancel" data-mid="${esc(m.id)}">Cancel this bet (get it back)</button>` : ''}<p class="muted" style="margin:0;font-size:14px">${b.win ? 'Bet saved. You can change or cancel it until the first point is scored.' : `This uses 1 of your ${cap - used} bets left. Bets lock when the first point is scored.`} ${tot.length} bet${tot.length === 1 ? '' : 's'} in · ${tot.length ? Math.round(na / tot.length * 100) + '% on ' + esc(tm(m.ta).name) : 'be the first'}.</p></div>`; })()
-      : cur && !cur.winner ? `<div class="verdict"><h1>Bets locked</h1><p class="muted">A match is under way. The next one opens here.</p></div>` : `<div class="verdict"><h1>No match queued</h1><p class="muted">Bets open as soon as the next match is drawn.</p></div>`}
+          <div class="row"><button class="btn small ${b.side === 'yes' ? 'primary' : ''}" data-act="bet-side" data-mid="${esc(m.id)}" data-v="yes">Yes</button><button class="btn small ${b.side === 'no' ? 'primary' : ''}" data-act="bet-side" data-mid="${esc(m.id)}" data-v="no">No</button><button class="btn small ${b.side ? 'ghost' : 'primary'}" data-act="bet-side" data-mid="${esc(m.id)}" data-v="">Skip</button></div>
+          <button class="btn primary" data-act="bet-lock" data-mid="${esc(m.id)}" ${b.win ? '' : 'disabled'}>${b.win ? `Lock in: ${tn(b.win)}${b.side ? ' · side ' + (b.side === 'yes' ? 'Yes' : 'No') : ''}` : 'Pick a winner to lock in'}</button>
+          <p class="muted" style="margin:0;font-size:14px">Nothing counts until you lock it in, and a locked bet can't be changed. This uses 1 of your ${cap - used} bets left. Bets close when the host calls it or at the first point. ${crowd}</p></div>`; })()
+      : cur && !cur.winner ? `<div class="verdict"><h1>Bets closed</h1><p class="muted">${myBet(cur.id, pid) ? 'Your bet is locked in. Good luck.' : 'A match is under way. The next one opens here.'}</p></div>` : `<div class="verdict"><h1>No match queued</h1><p class="muted">Bets open as soon as the next match is drawn.</p></div>`}
       <p class="muted" style="font-size:14px;margin-top:18px">${cap} bets each, so pick your matches · right winner +2 (underdog +3) · side bet +2 · Wildcard or bribed matches double · wrong winner: take a shot (non-alcoholic option on the table) · no betting on your own team's match · top ${pz.length} win prizes, ties settled by a Beyblade match.</p>
       <button class="btn ghost small" data-act="punter-out">Not ${esc(p.name)}? Switch</button>`;
   }
@@ -1258,7 +1269,7 @@ function adminBetting() {
   const rows = leaderRows(200), pz = podium();
   return `<div class="section-head"><div><p class="eyebrow">Audience bets on every match · scored automatically</p><h2>Betting</h2></div><div class="row"><button class="btn small" data-act="copy-bet">Copy betting link</button><button class="btn small ghost" data-act="arena-screen" data-s="bets">Show on TV</button></div></div>
   <div class="cards2">
-    <div class="plate form"><h3 style="font-size:28px">Rules</h3><p style="margin:0">Everyone gets <b>${betCap()} bets</b> (one per match, cancel to get it back before the first point). Right winner <b>+2</b> (underdog <b>+3</b>) · side bet <b>+2</b> · Wildcard matches and Bribed matches <b>double</b> · wrong winner: <b>take a shot</b>. Bladers and Wildcards can bet, but not on their own team's match. Top ${pz.length} by points win; a tie on a prize place is settled with a Beyblade match.</p></div>
+    <div class="plate form"><h3 style="font-size:28px">Rules</h3><p style="margin:0">Everyone gets <b>${betCap()} bets</b>, one per match. Punters pick a winner and a side bet, then <b>lock it in</b>; locked bets can't change. Press <b>Close bets</b> in the match controls before the first launch (the first point closes them too). Each match gets a random side question. Right winner <b>+2</b> (underdog <b>+3</b>) · side bet <b>+2</b> · Wildcard matches and Bribed matches <b>double</b> · wrong winner: <b>take a shot</b>. Bladers and Wildcards can bet, but not on their own team's match. Top ${pz.length} by points win; a tie on a prize place is settled with a Beyblade match.</p></div>
     <form class="plate form" data-form="prizes"><h3 style="font-size:28px">Prizes and cap</h3>
       ${[0, 1].map(i => `<div class="field"><label for="f-pz-n${i}">${ordinal(i + 1)} place</label><input id="f-pz-n${i}" type="text" value="${esc(pz[i] || '')}"></div>`).join('')}
       <div class="field"><label for="f-betcap">Bets per person</label><input id="f-betcap" type="number" min="1" max="20" value="${betCap()}"></div>
@@ -1556,13 +1567,19 @@ const actions = {
   'w-unban': async el => Store.set('bans', bans().filter(b => b.id !== el.dataset.id)),
   'w-play': el => playChaos(el.dataset.k),
   'w-unuse': async el => { const c = chaos(), k = el.dataset.k; await Store.set('chaos', { ...c, used: { ...c.used, [k]: usesOf(c, k).slice(0, -1) } }); },
-  'bet-win': async el => { const pid = local.get('punter'), mid = el.dataset.mid, cur = match().cur; if (!pid) return; if (cur && cur.id === mid && (cur.log || []).length) { toast('Bets are locked for this match.', 'bad'); return; }
+  'bet-win': el => { const mid = el.dataset.mid; if (!local.get('punter') || myBet(mid, local.get('punter'))) return; local.set('betdraft:' + mid, JSON.stringify({ ...betDraft(mid), win: el.dataset.w })); render(); },
+  'bet-side': el => { const mid = el.dataset.mid; if (!local.get('punter') || myBet(mid, local.get('punter'))) return; local.set('betdraft:' + mid, JSON.stringify({ ...betDraft(mid), side: el.dataset.v })); render(); },
+  'bet-lock': async el => { const pid = local.get('punter'), mid = el.dataset.mid, cur = match().cur, d = betDraft(mid); if (!pid || !d.win) return;
+    if (!betsOpenFor(mid)) { toast('Bets are closed for this match.', 'bad'); return; }
+    if (myBet(mid, pid)) { toast('Already locked in.', 'bad'); return; }
     const x = mid === (cur || {}).id ? cur : (match().queue || []).find(q => q.id === mid);
+    if (!x) { toast('That match is no longer open.', 'bad'); return; }
     if (playsIn(Store.state.punters[pid], x)) { toast("You can't bet on your own team's match.", 'bad'); return; }
-    if (!(myBet(mid, pid) || {}).win && betsBy(pid).length >= betCap()) { toast(`You've used all ${betCap()} bets.`, 'bad'); return; }
-    await Store.set(`bet:${mid}:${pid}`, { ...(myBet(mid, pid) || {}), win: el.dataset.w, at: Date.now() }); toast('Bet saved'); },
-  'bet-side': async el => { const pid = local.get('punter'), mid = el.dataset.mid, cur = match().cur; if (!pid) return; if (cur && cur.id === mid && (cur.log || []).length) { toast('Bets are locked for this match.', 'bad'); return; } if (!(myBet(mid, pid) || {}).win) { toast('Pick a winner first.', 'bad'); return; } await Store.set(`bet:${mid}:${pid}`, { ...(myBet(mid, pid) || {}), side: el.dataset.v, at: Date.now() }); },
-  'bet-cancel': async el => { const pid = local.get('punter'), mid = el.dataset.mid, cur = match().cur; if (!pid) return; if (cur && cur.id === mid && (cur.log || []).length) { toast('Bets are locked for this match.', 'bad'); return; } await Store.del(`bet:${mid}:${pid}`); toast('Bet cancelled. You have it back.'); },
+    if (betsBy(pid).length >= betCap()) { toast(`You've used all ${betCap()} bets.`, 'bad'); return; }
+    await Store.set(`bet:${mid}:${pid}`, { win: d.win, side: d.side || '', sq: sideQ(mid).k, locked: Date.now(), at: Date.now() });
+    local.set('betdraft:' + mid, null); toast('Bet locked in'); },
+  'm-close-bets': async () => { const m = match(), cur = m.cur; if (!cur) return; await saveMatch({ ...m, cur: { ...cur, betsClosed: true } }); if (arena().screen === 'bets') await Store.set('arena', { ...arena(), screen: 'match' }); toast('Bets closed'); },
+  'm-open-bets': async () => { const m = match(), cur = m.cur; if (!cur || (cur.log || []).length) return; await saveMatch({ ...m, cur: { ...cur, betsClosed: false } }); toast('Bets reopened'); },
   'punter-out': () => { local.set('punter', null); render(); },
   'punter-del': async el => { const id = el.dataset.id; for (const k of Object.keys(Store.state.bets)) if (k.endsWith(':' + id)) await Store.del('bet:' + k); await Store.del('punter:' + id); },
   'copy-bet': () => copyText(linkTo('bet'), 'Betting link copied'),
