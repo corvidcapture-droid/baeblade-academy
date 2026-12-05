@@ -591,3 +591,6 @@ body[data-view="arena"] { overflow: hidden; }
 .tie-tag { font-family: var(--f-hud); font-size: .55em; letter-spacing: .1em; color: var(--on-x); background: var(--x); padding: 1px 6px; vertical-align: middle; }
 .chaos-ctl { gap: 6px; }
 .chaos-ctl select, .chaos-ctl input { flex: 1 1 120px; min-width: 0; max-width: none !important; }
+
+/* new version banner */
+.upd { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 100; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; background: var(--panel-2); border: 1px solid var(--x); box-shadow: 0 8px 30px #000a; font-size: 14px; max-width: calc(100vw - 24px); }

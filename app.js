@@ -1680,6 +1680,22 @@ document.addEventListener('keydown', e => {
   }
 });
 
+/* ---------- new-version check: pages left open keep running old code, so look for a newer deploy ---------- */
+const MY_V = (String((document.currentScript || {}).src || '').match(/[?&]v=(\d+)/) || [])[1];
+async function checkVersion() {
+  if (!MY_V || location.protocol === 'file:') return;
+  try {
+    const html = await (await fetch('./?_=' + Date.now(), { cache: 'no-store' })).text();
+    const v = (html.match(/app\.js\?v=(\d+)/) || [])[1];
+    if (!v || v === MY_V) return;
+    if (route() === 'arena') { location.reload(); return; }   // the TV just updates itself
+    if (!$('#upd')) document.body.insertAdjacentHTML('beforeend', `<div id="upd" class="upd" role="status"><span>A newer version of the site is ready.</span><button class="btn small primary" onclick="location.reload()">Reload</button></div>`);
+  } catch {}
+}
+setInterval(checkVersion, 90000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkVersion(); });
+setTimeout(checkVersion, 5000);
+
 /* ---------- start ---------- */
 Store.init().then(() => {
   const b = me(); if (b) ui.draft = JSON.parse(local.get('draft:' + b.id) || '{}');
