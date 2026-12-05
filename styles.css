@@ -558,3 +558,17 @@ body[data-view="arena"] { overflow: hidden; }
 .perk-btn { border-color: var(--x); color: var(--x); }
 .perk-show { background: radial-gradient(circle at 50% 50%, #0d3a08, #050a06 70%); }
 .perk-show .big { color: var(--x); text-shadow: 0 0 40px #4dff3a66; font-size: clamp(60px, 16vh, 220px); }
+
+/* mid-match reshuffle */
+.resh-panel { margin: 0 0 12px; padding: 12px 14px; border: 1px dashed var(--x); border-radius: 10px; }
+.resh-panel p { margin: 0 0 8px; font-size: 14px; }
+.resh-panel.done { border-style: solid; border-color: #2a3a2a; padding: 8px 14px; }
+.resh-panel.done p { margin: 0; color: var(--muted); }
+.resh-panel.open { background: color-mix(in srgb, var(--x) 7%, transparent); }
+.resh-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 10px; }
+.resh-side ol { margin: 6px 0 0; padding-left: 22px; }
+.resh-side li { margin: 4px 0; }
+.resh-side li > * { vertical-align: middle; }
+.resh-side li span { display: inline-block; min-width: 120px; }
+.resh-tv { margin-top: 1.5vh; font-family: var(--f-hud); letter-spacing: .1em; text-transform: uppercase; color: var(--x); font-size: clamp(14px, 1.6vw, 24px); animation: pulse 1.4s ease-in-out infinite; }
+.resh-flash { background: var(--x); color: var(--on-x); }

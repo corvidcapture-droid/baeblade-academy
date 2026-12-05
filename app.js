@@ -990,6 +990,10 @@ function onDeck(cur, side, offset = 0) {
   const ord = (side === 'a' ? cur.ordA : cur.ordB) || tm(side === 'a' ? cur.ta : cur.tb).members, n = ord.length;
   return n ? bl(ord[((cur.log || []).length + offset) % n]) : null;
 }
+const ordOf = (cur, side) => (side === 'a' ? cur.ordA : cur.ordB) || tm(side === 'a' ? cur.ta : cur.tb).members;
+// a side has finished a full rotation (everyone launched once more) and may reorder before the next one
+const cycleDone = (cur, side) => { const n = ordOf(cur, side).length, len = (cur.log || []).length; return !cur.winner && n > 0 && len > 0 && len % n === 0; };
+const reshuffleOpen = cur => !!(cur && cur.resh && cur.resh.open);
 async function saveMatch(m) { await Store.set('match', m); }
 function resultOf(cur) {
   const sc = scoreOf(cur), log = cur.log || [];
@@ -997,7 +1001,7 @@ function resultOf(cur) {
     xt: log.some(e => e.kind === 'xtreme'), first: (log[0] || {}).kind || '', lose: Math.min(sc.a, sc.b) };
 }
 async function scorePoint(side, kind) {
-  const m = match(), cur = m.cur; if (!cur || cur.winner) return;
+  const m = match(), cur = m.cur; if (!cur || cur.winner || reshuffleOpen(cur)) return;
   const pa = onDeck(cur, 'a'), pb = onDeck(cur, 'b');
   const hexed = kind === 'spin' && (side === 'a' ? cur.hexA : cur.hexB);
   const next = { ...cur, log: (cur.log || []).concat({ side, kind, pts: hexed ? 0 : FINISH[kind].pts, hexed: !!hexed, at: Date.now(), pa: pa && pa.id, pb: pb && pb.id }) };
@@ -1081,18 +1085,29 @@ async function makeFinal() {
   toast(`Final queued: ${st[0].t.name} vs ${st[1].t.name}, first to 7`);
 }
 
-function teamStrip(t, hot) { return `<div class="tstrip">${t.members.map(id => bl(id)).map((b, i) => `<div class="ts ${hot && hot.id === b.id ? 'hot' : ''}">${avatar(b)}<span>${i + 1}. ${esc(b.name)}</span></div>`).join('')}</div>`; }
+function teamStrip(t, hot, ord) { return `<div class="tstrip">${(ord || t.members).map(id => bl(id)).map((b, i) => `<div class="ts ${hot && hot.id === b.id ? 'hot' : ''}">${avatar(b)}<span>${i + 1}. ${esc(b.name)}</span></div>`).join('')}</div>`; }
 
-function matchControls() {
-  const m = match(), cur = m.cur;
+function reshPanel(cur, onTv) {
+  if (!cur || cur.winner) return '';
+  const len = (cur.log || []).length, sides = ['a', 'b'].filter(k => cycleDone(cur, k));
+  if (!sides.length) return '';
+  const r = cur.resh || {};
+  if (!r.open && r.len === len) return `<div class="resh-panel done"><p><b>Launch order locked</b> for this rotation.</p></div>`;
+  if (!r.open) return `<div class="resh-panel"><p><b>Rotation complete.</b> ${sides.map(k => esc(tm(k === 'a' ? cur.ta : cur.tb).name)).join(' and ')} may reshuffle their launch order before the next battle. The TV hides both orders while they choose.</p><div class="row"><button class="btn small primary" data-act="m-resh-open">Open reshuffle</button><button class="btn small ghost" data-act="m-resh-skip">Keep order</button></div></div>`;
+  const list = k => { const t = tm(k === 'a' ? cur.ta : cur.tb), ord = ordOf(cur, k);
+    return `<div class="resh-side"><b>${esc(t.name)}</b>${onTv ? '<p class="muted">Order hidden here because this screen is on the TV. Reorder in Admin → Tournament on your phone.</p>' : `<ol>${ord.map((id, i) => `<li><span>${esc(bl(id).name)}</span><button class="btn small ghost" data-act="m-ord-up" data-side="${k}" data-i="${i}" ${i ? '' : 'disabled'} aria-label="Move up">↑</button></li>`).join('')}</ol>`}</div>`; };
+  return `<div class="resh-panel open"><p><b>Reshuffle open.</b> Each team tells you their new order privately. Scoring is paused until you lock it in.</p><div class="resh-sides">${sides.map(list).join('')}</div><button class="btn small primary" data-act="m-resh-lock">Lock &amp; reveal on TV</button></div>`;
+}
+function matchControls(onTv) {
+  const m = match(), cur = m.cur, rOpen = reshuffleOpen(cur);
   const side = k => { const t = tm(cur[k === 'a' ? 'ta' : 'tb']), p = onDeck(cur, k); return `<div class="mc-side"><div class="who"><b>${esc(t.name)}</b><span class="mc-score num">${scoreOf(cur)[k]}</span></div>
-    <p class="mc-now">${cur.winner ? 'Match over' : p ? `Launching: <b>${esc(p.name)}</b>` : 'No Bladers in this team'}</p>
-    ${!cur.winner && p && perkOf(p) ? `<p class="mc-perk">${p.perkUsed ? `Perk used: ${esc(perkOf(p).name)}` : `<button class="btn small perk-btn" data-act="perk-use" data-id="${esc(p.id)}" data-confirm="Play ${esc(perkOf(p).name)}?">Perk: ${esc(perkOf(p).name)}</button>`}</p>` : ''}
-    <div class="mc-btns">${Object.entries(FINISH).map(([f, x]) => `<button class="btn small fin fin-${f}" data-act="m-score" data-side="${k}" data-kind="${f}" ${cur.winner ? 'disabled' : ''}>${x.name.replace(' finish', '')} <b>+${x.pts}</b></button>`).join('')}<button class="btn small ghost" data-act="m-bonus" data-side="${k}" data-n="1" ${cur.winner ? 'disabled' : ''} title="Extra points from a perk">Perk <b>+1</b></button>${(cur.adj || {})[k] ? `<button class="btn small ghost" data-act="m-bonus" data-side="${k}" data-n="-1" title="Remove a perk point">−1</button>` : ''}</div></div>`; };
+    <p class="mc-now">${cur.winner ? 'Match over' : rOpen && onTv ? 'Launch order hidden' : p ? `Launching: <b>${esc(p.name)}</b>` : 'No Bladers in this team'}</p>
+    ${!cur.winner && !(rOpen && onTv) && p && perkOf(p) ? `<p class="mc-perk">${p.perkUsed ? `Perk used: ${esc(perkOf(p).name)}` : `<button class="btn small perk-btn" data-act="perk-use" data-id="${esc(p.id)}" data-confirm="Play ${esc(perkOf(p).name)}?">Perk: ${esc(perkOf(p).name)}</button>`}</p>` : ''}
+    <div class="mc-btns">${Object.entries(FINISH).map(([f, x]) => `<button class="btn small fin fin-${f}" data-act="m-score" data-side="${k}" data-kind="${f}" ${cur.winner || rOpen ? 'disabled' : ''}>${x.name.replace(' finish', '')} <b>+${x.pts}</b></button>`).join('')}<button class="btn small ghost" data-act="m-bonus" data-side="${k}" data-n="1" ${cur.winner ? 'disabled' : ''} title="Extra points from a perk">Perk <b>+1</b></button>${(cur.adj || {})[k] ? `<button class="btn small ghost" data-act="m-bonus" data-side="${k}" data-n="-1" title="Remove a perk point">−1</button>` : ''}</div></div>`; };
   return `<div class="mc">
     <div class="row spread"><span class="mc-round">Every match: first to 7</span>
     <div class="row"><button class="btn small ghost" data-act="m-undo" ${cur && (cur.log || []).length ? '' : 'disabled'}>Undo last</button><button class="btn small ${cur && cur.winner || !cur ? 'primary' : ''}" data-act="m-next" ${(m.queue || []).length ? '' : 'disabled'}>${cur ? 'Next match' : 'Start next match'}</button></div></div>
-    ${cur ? `<p class="mc-round">${esc(cur.label || cur.round || 'Match')}${cur.hexA || cur.hexB ? ' · Hex active' : ''}${cur.bribed ? ' · Bribed' : ''} · battle ${pad((cur.log || []).length + (cur.winner ? 0 : 1))}</p><div class="mc-sides">${side('a')}${side('b')}</div>${cur.winner ? `<p class="mc-win">🏆 ${esc(tm(cur[cur.winner === 'a' ? 'ta' : 'tb']).name)} wins ${scoreOf(cur)[cur.winner]}–${scoreOf(cur)[cur.winner === 'a' ? 'b' : 'a']}</p>` : ''}` : '<p class="muted" style="margin:0">No match running. Draw a round below, then press Start.</p>'}
+    ${cur ? `<p class="mc-round">${esc(cur.label || cur.round || 'Match')}${cur.hexA || cur.hexB ? ' · Hex active' : ''}${cur.bribed ? ' · Bribed' : ''} · battle ${pad((cur.log || []).length + (cur.winner ? 0 : 1))}</p>${reshPanel(cur, onTv)}<div class="mc-sides">${side('a')}${side('b')}</div>${cur.winner ? `<p class="mc-win">🏆 ${esc(tm(cur[cur.winner === 'a' ? 'ta' : 'tb']).name)} wins ${scoreOf(cur)[cur.winner]}–${scoreOf(cur)[cur.winner === 'a' ? 'b' : 'a']}</p>` : ''}` : '<p class="muted" style="margin:0">No match running. Draw a round below, then press Start.</p>'}
   </div>`;
 }
 
@@ -1128,12 +1143,14 @@ function matchTV() {
     return `<div class="stage-inner"><p class="sub">${nx ? esc(nx.round || 'Next match') + ' · first to ' + (nx.target || m.target) : 'Tournament'}</p>${nx ? `<div class="big">${esc(tm(nx.ta).name)} <em>vs</em> ${esc(tm(nx.tb).name)}</div><div class="launch">Bladers, get ready</div>` : '<div class="big">Battles <em>soon</em></div>'}</div>${upNext}`;
   }
   const sc = scoreOf(cur), last = (cur.log || []).slice(-1)[0];
-  const pane = k => { const t = tm(k === 'a' ? cur.ta : cur.tb), p = cur.winner ? null : onDeck(cur, k); return `<div class="mp ${cur.winner === k ? 'won' : cur.winner ? 'lost' : ''} ${last && last.side === k && ago(last.at) < 3500 ? 'hit' : ''}">
+  const hide = reshuffleOpen(cur);
+  const pane = k => { const t = tm(k === 'a' ? cur.ta : cur.tb), p = cur.winner || hide ? null : onDeck(cur, k); return `<div class="mp ${cur.winner === k ? 'won' : cur.winner ? 'lost' : ''} ${last && last.side === k && ago(last.at) < 3500 ? 'hit' : ''}">
       <div class="mp-name">${t.wildcard ? '<span class="wild-tag">Wildcards</span>' : ''}${esc(t.name)}${(k === 'a' ? cur.hexA : cur.hexB) ? ' <small class="hex-tag">Hexed</small>' : ''}</div>
       ${p ? `<div class="mp-now">${avatar(p, 'xl')}<div><span class="k">Now launching</span><b>${esc(p.name)}</b><span class="mp-meta t-${esc(p.type)}">${p.type ? esc(typeName(p.type)) : esc(p.exp)}</span></div></div>` : ''}
       <div class="mp-score num">${sc[k]}</div><div class="pips">${Array.from({ length: cur.target }, (_, i) => `<i class="${i < sc[k] ? 'on' : ''}"></i>`).join('')}</div>
-      ${teamStrip(t, p)}</div>`; };
-  const flash = last && ago(last.at) < 3500 && !cur.winner ? `<div class="flash-wrap"><div class="finish-flash fin-${last.kind}">${last.hexed ? 'Hexed spin finish' : esc(FINISH[last.kind].name)} <b>+${last.pts}</b></div></div>` : '';
+      ${hide ? `<div class="resh-tv">${cycleDone(cur, k) ? 'Choosing a new launch order…' : 'Order unchanged'}</div>` : teamStrip(t, p, ordOf(cur, k))}</div>`; };
+  const reveal = cur.resh && !cur.resh.open && cur.resh.at && ago(cur.resh.at) < 4000 ? `<div class="flash-wrap"><div class="finish-flash resh-flash">New launch order</div></div>` : '';
+  const flash = hide ? `<div class="flash-wrap"><div class="finish-flash resh-flash">Reshuffle</div></div>` : reveal ? reveal : last && ago(last.at) < 3500 && !cur.winner ? `<div class="flash-wrap"><div class="finish-flash fin-${last.kind}">${last.hexed ? 'Hexed spin finish' : esc(FINISH[last.kind].name)} <b>+${last.pts}</b></div></div>` : '';
   const win = cur.winner ? (() => { const t = tm(cur[cur.winner === 'a' ? 'ta' : 'tb']); return `<div class="winner ${ago(cur.wonAt) < 8000 ? 'fresh' : ''} ${t.wildcard ? 'wildwin' : ''}"><div class="rays"></div><p class="sub">${t.wildcard ? 'The Wildcards strike' : cur.round === 'Final' ? 'Champions' : 'Match winners'}</p><div class="big">${esc(t.name)}</div>
       <div class="win-team">${t.members.map(id => bl(id)).map((b, i) => `<div style="animation-delay:${.3 + i * .18}s">${avatar(b, 'xl')}<b>${esc(b.name)}</b></div>`).join('')}</div><p class="sub">${sc[cur.winner]} – ${sc[cur.winner === 'a' ? 'b' : 'a']}</p>
       ${t.wildcard ? `<p class="ban-call">The Wildcards now ban one part from each of: ${tm(cur.winner === 'a' ? cur.tb : cur.ta).members.map(id => esc(bl(id).name)).join(', ')}</p>` : ''}
@@ -1341,7 +1358,7 @@ function viewArena() {
   }
   const host = adminOk() && a.screen === 'match' && local.get('hideCtl') !== '1';
   return `<div class="arena ${host ? 'with-ctl' : ''}"><div class="arena-top"><a class="brand" href="#" aria-label="Home">${LOGO}<b>${esc(S().eventName)}</b></a><span class="k">${Store.mode === 'live' ? 'Live' : 'This device'}</span></div><div class="stage">${stage}</div>${chaosOverlay()}${perkOverlay()}
-    ${host ? `<div class="arena-ctl">${matchControls()}</div>` : ''}
+    ${host ? `<div class="arena-ctl">${matchControls(true)}</div>` : ''}
     <div class="arena-tools"><button class="btn small ghost" data-act="fullscreen">Full screen</button>${adminOk() && a.screen === 'match' ? `<button class="btn small ghost" data-act="toggle-ctl">${host ? 'Hide controls' : 'Show controls'}</button>` : ''}<a class="btn small ghost" href="#admin">Admin</a></div></div>`;
 }
 let arenaTimer = null;
@@ -1351,7 +1368,8 @@ function scheduleArenaRefresh() {
   const last = (cur.log || []).slice(-1)[0];
   const sh = chaos().show;
   const pu = bladers().map(x => x.perkUsed && x.perkUsed.at || 0).reduce((a, c) => Math.max(a, c), 0);
-  const waits = [pu ? 8100 - ago(pu) : -1, last ? 3600 - ago(last.at) : -1, cur.wonAt ? 8100 - ago(cur.wonAt) : -1, sh ? 9100 - ago(sh.at) : -1].filter(x => x > 0);
+  const ra = cur.resh && cur.resh.at || 0;
+  const waits = [ra ? 4100 - ago(ra) : -1, pu ? 8100 - ago(pu) : -1, last ? 3600 - ago(last.at) : -1, cur.wonAt ? 8100 - ago(cur.wonAt) : -1, sh ? 9100 - ago(sh.at) : -1].filter(x => x > 0);
   if (waits.length) arenaTimer = setTimeout(() => { if (route() === 'arena') changed(); }, Math.min(...waits));
 }
 let wake = null;
@@ -1524,6 +1542,11 @@ const actions = {
   't-final': makeFinal,
   't-rounds': el => Store.set('tourney', { ...tourney(), rounds: +el.dataset.n }),
   't-reset': async () => { await saveMatch(defaultMatch()); await Store.set('tourney', defaultTourney()); toast('Tournament reset'); },
+  'm-resh-open': async () => { const m = match(), cur = m.cur; if (!cur) return; await saveMatch({ ...m, cur: { ...cur, resh: { open: true, len: (cur.log || []).length } } }); },
+  'm-resh-skip': async () => { const m = match(), cur = m.cur; if (!cur) return; await saveMatch({ ...m, cur: { ...cur, resh: { open: false, len: (cur.log || []).length } } }); },
+  'm-resh-lock': async () => { const m = match(), cur = m.cur; if (!cur) return; await saveMatch({ ...m, cur: { ...cur, resh: { open: false, len: (cur.log || []).length, at: Date.now() }, reshuffles: (cur.reshuffles || 0) + 1 } }); toast('New order is on the TV'); },
+  'm-ord-up': async el => { const m = match(), cur = m.cur, k = el.dataset.side, i = +el.dataset.i; if (!cur || !reshuffleOpen(cur) || !cycleDone(cur, k) || i < 1) return;
+    const ord = ordOf(cur, k).slice(); [ord[i - 1], ord[i]] = [ord[i], ord[i - 1]]; await saveMatch({ ...m, cur: { ...cur, [k === 'a' ? 'ordA' : 'ordB']: ord } }); },
   'perk-use': async el => { const b = bl(el.dataset.id), pk = perkOf(b); if (!b || !pk || b.perkUsed) return; await Store.set('blader:' + b.id, { ...b, perkUsed: { at: Date.now(), match: (match().cur || {}).id || '' } }); toast(`${b.name} played ${pk.name}`); },
   'perk-reset': async el => { const b = bl(el.dataset.id); if (!b) return; await Store.set('blader:' + b.id, { ...b, perkUsed: null }); toast(`${b.name}'s perk is ready again`); },
   'm-bonus': async el => { const m = match(), cur = m.cur; if (!cur) return; const k = el.dataset.side, adj = { ...(cur.adj || {}) }; adj[k] = Math.max(0, (adj[k] || 0) + Number(el.dataset.n));
