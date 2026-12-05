@@ -60,7 +60,7 @@ function download(filename, text, type = 'text/plain') {
 /* ---------- data store: local browser storage, or Supabase when configured ---------- */
 const Store = {
   mode: 'local', error: '',
-  state: { settings: null, questions: null, charq: null, teams: null, arena: null, liveq: null, live: null, bladers: {}, answers: {}, joins: {} },
+  state: { settings: null, questions: null, charq: null, teams: null, arena: null, liveq: null, match: null, live: null, bladers: {}, answers: {}, joins: {} },
 
   apply(key, value) {
     const pre = key.split(':')[0];
@@ -144,6 +144,7 @@ const Store = {
     if (!s.questions) await this.set('questions', defaultQuestions());
     if (!s.teams) await this.set('teams', []);
     if (!s.arena) await this.set('arena', defaultArena());
+    if (!s.match) await this.set('match', defaultMatch());
     if (!s.liveq) await this.set('liveq', defaultLiveQ());
     if (!s.charq) await this.set('charq', defaultCharQ());
     if (!s.live) await this.set('live', { status: 'idle', qIndex: 0, stamp: '' });
@@ -159,6 +160,7 @@ const Store = {
 const defaultQuestions = () => (DEF.questions || []).map(q => ({ id: uid(), text: q.text, ...(q.role ? { role: q.role } : {}), options: q.options.map(o => ({ text: o.text, fx: { ...o.fx }, arch: o.arch || '', look: o.look || '' })) }));
 const defaultArena = () => ({ screen: 'lobby', revealed: 0, battle: { label: 'Battle 01', a: '', b: '', note: 'Bladers — prepare to launch' }, message: { big: 'Let it rip', small: '' } });
 const defaultCharQ = () => (DEF.charQuiz || []).map(q => ({ id: 'c' + uid(), text: q.text, slot: q.slot || 'person', ...(q.type === 'text' ? { type: 'text', placeholder: q.placeholder || '', look: q.look || '{answer}', options: [] } : { options: q.options.map(o => ({ text: o.text, look: o.look == null ? o.text : o.look })) }) }));
+const defaultMatch = () => ({ target: 4, cur: null, queue: [], history: [] });
 const defaultLiveQ = () => (DEF.teamQuiz || []).map(q => ({ id: uid(), text: q.text, options: q.options.slice(), correct: q.correct || 0, seconds: q.seconds || 20, checkMe: !!q.checkMe }));
 
 /* ---------- domain helpers ---------- */
@@ -170,7 +172,7 @@ const EXP_Q = { id: 'exp', exp: true, text: 'How much Beyblade have you played?'
   { text: 'Beginner: new to it, or it has been years' },
   { text: 'Intermediate: I know the basics and have battled a bit' },
   { text: 'Expert: I have a collection and know my combos' }] };
-const quizQs = () => [EXP_Q].concat(questions(), charQs().map(q => ({ ...q, char: true })));
+const quizQs = () => [EXP_Q].concat(questions());
 const TYPE_LOOK = { atk: 'aggressive, sharp angular accents', def: 'sturdy, heavily shielded silhouette', sta: 'sleek, streamlined and agile build', bal: 'versatile, well-balanced design' };
 const ARCH = DEF.archetypes || {};
 function archOf(answers) {
@@ -249,6 +251,17 @@ function computeStats(answers) {
   return { stats, type };
 }
 const typeName = t => (STATS.find(s => s.k === t) || {}).name || '';
+const capOf = k => { const v = (S().typeCaps || {})[k]; return v === '' || v == null ? Infinity : +v; };
+function typeCounts(excludeId) {
+  const c = { atk: 0, def: 0, sta: 0, bal: 0 };
+  for (const b of bladers()) if (b.done && b.type && b.id !== excludeId && c[b.type] != null) c[b.type]++;
+  return c;
+}
+// first come, first served: strongest stat that still has a free slot
+function assignType(stats, counts) {
+  const order = STATS.map(s => s.k).sort((x, y) => stats[y] - stats[x]);
+  return order.find(k => counts[k] < capOf(k)) || order[0];
+}
 
 /* ---------- links, QR codes, copying ---------- */
 const siteBase = () => (S().siteUrl || '').trim() || location.href.split('#')[0];
@@ -301,7 +314,7 @@ function render() {
   document.body.dataset.view = r;
   const views = { play: viewPlay, admin: viewAdmin, arena: viewArena, live: viewLive };
   $('#app').innerHTML = (views[r] || viewHome)();
-  if (r === 'arena') keepAwake();
+  if (r === 'arena') { keepAwake(); scheduleArenaRefresh(); }
   if (r === 'live' && me()) markJoined();
 }
 
@@ -406,16 +419,17 @@ async function answer(i) {
   ui.draft[q.id] = i;
   local.set('draft:' + b.id, JSON.stringify(ui.draft));
   if (ui.qIndex < qs.length - 1) { ui.qIndex++; render(); window.scrollTo(0, 0); return; }
-  const { stats, type } = computeStats(ui.draft);
+  const { stats, type: topType } = computeStats(ui.draft);
+  const type = assignType(stats, typeCounts(b.id));
   ui.justFinished = true;
   const exp = EXP[ui.draft.exp] || b.exp;
-  await Store.set('blader:' + b.id, { ...b, exp, answers: { ...ui.draft }, stats, type, arch: archOf(ui.draft), done: true, doneAt: new Date().toISOString() });
+  await Store.set('blader:' + b.id, { ...b, exp, answers: { ...ui.draft }, stats, type, topType, typeLocked: false, arch: archOf(ui.draft), done: true, doneAt: new Date().toISOString() });
   local.set('draft:' + b.id, null);
   window.scrollTo(0, 0);
 }
 
 function viewProfile(b) {
-  const t = teamOf(b.id), picks = lookOf(b);
+  const t = teamOf(b.id);
   const anim = ui.justFinished ? 'reveal' : ''; ui.justFinished = false;
   return `<div class="screen-head"><p class="eyebrow">Assessment complete</p></div>
   <article class="plate bcard ${anim} t-${esc(b.type)}">
@@ -427,7 +441,9 @@ function viewProfile(b) {
       ${statBars(b)}
     </div>
   </article>
-  ${picks.length ? `<div class="plate" style="margin-top:14px"><p class="eyebrow">Your character</p><div class="pick-list">${picks.map(x => `<div><span class="lbl">${esc(x.q)}</span><b>${esc(x.pick)}</b></div>`).join('')}</div>${b.img ? '' : '<p class="muted" style="margin:12px 0 0">Your character art is being forged. It will appear here before the party.</p>'}</div>` : ''}
+  ${b.topType && b.topType !== b.type ? `<div class="note" style="margin-top:14px"><p>Your strongest stat was <b>${esc(typeName(b.topType))}</b>, but those slots were already full, so you're battling as <b>${esc(typeName(b.type))}</b>, your next-best fit.</p></div>` : ''}
+  <div class="plate photo-card ${b.img ? '' : 'needs'}" style="margin-top:14px"><div><p class="eyebrow">${b.img ? 'Your Blader photo' : 'One last thing'}</p><h2 style="font-size:32px;margin:6px 0 4px">${b.img ? 'Looking sharp' : 'Add your photo'}</h2><p class="muted" style="margin:0">${b.img ? 'This is what everyone sees on the TV and leaderboard.' : 'A clear photo of your face. It goes on your Blader card and the TV.'}</p></div>
+    <label class="btn ${b.img ? 'ghost small' : 'primary'}" for="f-myphoto">${b.img ? 'Change photo' : 'Upload photo'}</label><input id="f-myphoto" type="file" accept="image/*" hidden data-change="myphoto"></div>
   ${S().showTeams && t ? `<div class="plate" style="margin-top:14px"><p class="eyebrow">Your team</p><h2 style="font-size:40px;margin:6px 0 12px">${esc(t.name)}</h2><div class="row">${t.members.filter(id => id !== b.id).map(id => Store.state.bladers[id]).filter(Boolean).map(m => `<div class="who">${avatar(m)}<b>${esc(m.name)}</b></div>`).join('')}</div></div>` : `<p class="muted" style="margin-top:18px">Teams are revealed on the arena screen. Keep this page open.</p>`}
   <div class="row" style="margin-top:18px"><button class="btn ghost small" data-act="logout">Log out</button><span class="muted" style="font-size:14px">Your PIN is <b class="num">${esc(b.pin)}</b> if you need to log in on another phone.</span></div>`;
 }
@@ -439,8 +455,8 @@ function viewAdmin() {
   if (!adminOk()) return `${topbar('admin')}<main class="wrap narrow"><div class="screen-head"><p class="eyebrow">Host only</p><h1>Admin login</h1></div>
     <form class="plate form" data-form="admin-login"><div class="field"><label for="f-adminpin">Admin PIN</label><input id="f-adminpin" type="password" inputmode="numeric" autocomplete="off" required></div>
     <button class="btn primary" type="submit">Unlock</button><p class="muted" style="margin:0;font-size:14px">First time? The PIN is 1234. Change it in Admin → Settings.</p></form></main>`;
-  const tabs = [['setup', 'Setup'], ['bladers', 'Bladers'], ['questions', 'Profile quiz'], ['teams', 'Teams'], ['live', 'Team quiz'], ['arena', 'Arena control'], ['settings', 'Settings']];
-  const views = { setup: adminSetup, bladers: adminBladers, questions: adminQuestions, teams: adminTeams, live: adminLive, arena: adminArena, settings: adminSettings };
+  const tabs = [['setup', 'Setup'], ['bladers', 'Bladers'], ['questions', 'Profile quiz'], ['teams', 'Teams'], ['matches', 'Matches'], ['live', 'Team quiz'], ['arena', 'Arena control'], ['settings', 'Settings']];
+  const views = { setup: adminSetup, bladers: adminBladers, questions: adminQuestions, teams: adminTeams, live: adminLive, matches: adminMatches, arena: adminArena, settings: adminSettings };
   return `${topbar('admin')}<main class="wrap"><nav class="tabs" role="tablist">${tabs.map(([k, l]) => `<button class="tab" role="tab" aria-selected="${ui.adminTab === k}" data-act="tab" data-tab="${k}">${l}</button>`).join('')}</nav>${views[ui.adminTab]()}</main>`;
 }
 
@@ -454,7 +470,7 @@ function adminSetup() {
   <div class="steps">
     ${step(1, n > 0, 'Bladers', `${n} registered`, null, `<button class="btn small" data-act="tab" data-tab="bladers">Manage Bladers</button>`)}
     ${step(2, n > 0 && done === n, 'Assessments', `${done} of ${n} completed`, pct(done, n), `<button class="btn small" data-act="tab" data-tab="questions">Edit questions</button>`)}
-    ${step(3, n > 0 && art === n, 'Character art', `${art} of ${n} uploaded`, pct(art, n), `<button class="btn small" data-act="tab" data-tab="bladers">Upload art</button>`)}
+    ${step(3, n > 0 && art === n, 'Photos', `${art} of ${n} uploaded`, pct(art, n), `<button class="btn small" data-act="tab" data-tab="bladers">Manage photos</button>`)}
     ${step(4, ts.length > 0 && placed === n, 'Teams', ts.length ? `${ts.length} teams · ${placed} of ${n} Bladers placed` : 'Not generated yet', ts.length ? pct(placed, n) : null, `<button class="btn small" data-act="tab" data-tab="teams">${ts.length ? 'Adjust teams' : 'Generate teams'}</button>`)}
     ${step(5, false, 'Arena', `TV is showing: ${esc((Store.state.arena || {}).screen || 'lobby')}`, null, `<a class="btn small primary" href="#arena" target="_blank" rel="noopener">Open arena screen</a>`)}
     ${step(6, liveQs().length > 0 && !liveQs().some(x => x.checkMe), 'Team quiz', `${liveQs().length} questions${liveQs().some(x => x.checkMe) ? ` · ${liveQs().filter(x => x.checkMe).length} answers to check` : ''}`, null, `<button class="btn small" data-act="tab" data-tab="live">Set up team quiz</button>`)}
@@ -479,18 +495,18 @@ function adminBladers() {
     <td>${b.done ? '<span class="chip ok">Done</span>' : '<span class="chip">Waiting</span>'}</td>
     <td>${b.type ? `<span class="chip t t-${b.type}">${typeName(b.type)}</span>` : '—'}</td>
     <td>${t ? esc(t.name) : '—'}</td>
-    <td><div class="row" style="flex-wrap:nowrap;gap:6px"><button class="btn small ghost" data-act="invite-copy" data-id="${esc(b.id)}">Copy invite</button>${b.done ? `<button class="btn small ghost" data-act="brief-copy" data-id="${esc(b.id)}">Copy art description</button>` : ''}<button class="btn small ghost" data-act="blader-edit" data-id="${esc(b.id)}">Edit</button></div></td></tr>`; }).join('') || '<tr><td colspan="8" class="muted">No Bladers yet. Add one or import a CSV.</td></tr>'}
+    <td><div class="row" style="flex-wrap:nowrap;gap:6px"><button class="btn small ghost" data-act="invite-copy" data-id="${esc(b.id)}">Copy invite</button><button class="btn small ghost" data-act="blader-edit" data-id="${esc(b.id)}">Edit</button></div></td></tr>`; }).join('') || '<tr><td colspan="8" class="muted">No Bladers yet. Add one or import a CSV.</td></tr>'}
   </tbody></table></div>`;
 }
 
 function adminQuestions() {
   const qs = questions();
-  return `<div class="section-head"><div><p class="eyebrow">${qs.length} questions · each answer sets stats, an archetype and art details</p><h2>Profile quiz</h2></div>
+  return `<div class="section-head"><div><p class="eyebrow">${qs.length} questions · each answer sets stats and an archetype</p><h2>Profile quiz</h2></div>
     <div class="row"><button class="btn primary small" data-act="q-new">Add question</button><button class="btn danger small" data-act="q-restore" data-confirm="Replace all questions?">Restore defaults</button></div></div>
   <div class="note warn" style="margin-bottom:14px"><p>Bladers who already finished keep their stats. To re-score someone after editing questions, open them in Bladers and reset their assessment.</p></div>
-  <div class="qlist">${qs.map((q, i) => `<div class="qitem"><span class="n">${pad(i + 1)}</span><div style="min-width:0"><p>${esc(q.text)}${q.role === 'style' ? ' <span class="chip">Sets the outfit style</span>' : ''}</p><div class="qopts">${q.options.map(o => `<span>${esc(o.text)} <b class="num">${STATS.filter(s => +o.fx?.[s.k]).map(s => `${s.short}+${o.fx[s.k]}`).join(' ')}</b></span>`).join('')}</div></div>
+  <div class="qlist">${qs.map((q, i) => `<div class="qitem"><span class="n">${pad(i + 1)}</span><div style="min-width:0"><p>${esc(q.text)}</p><div class="qopts">${q.options.map(o => `<span>${esc(o.text)} <b class="num">${STATS.filter(s => +o.fx?.[s.k]).map(s => `${s.short}+${o.fx[s.k]}`).join(' ')}</b></span>`).join('')}</div></div>
     <div class="qactions"><button class="btn ghost small" data-act="q-move" data-i="${i}" data-d="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button><button class="btn ghost small" data-act="q-move" data-i="${i}" data-d="1" ${i === qs.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button><button class="btn small" data-act="q-edit" data-i="${i}">Edit</button><button class="btn danger small" data-act="q-del" data-i="${i}" data-confirm="Delete?">Delete</button></div></div>`).join('') || '<p class="muted">No questions yet.</p>'}</div>
-  ${adminCharQs()}`;
+`;
 }
 
 function adminCharQs() {
@@ -528,41 +544,66 @@ function adminTeams() {
   const free = all.filter(b => !placed.has(b.id));
   const opts = cur => `<option value="">Unassigned</option>` + ts.map(t => `<option value="${esc(t.id)}" ${t.id === cur ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
   const member = (b, tid) => `<div class="member">${avatar(b)}<span style="min-width:0"><b>${esc(b.name)}</b><br><span class="team-meta">${esc(b.exp)}${b.type ? ' · ' + typeName(b.type) : ''}</span></span><select aria-label="Move ${esc(b.name)}" data-change="move" data-id="${esc(b.id)}">${opts(tid)}</select></div>`;
-  return `<div class="section-head"><div><p class="eyebrow">Balanced by experience and stats</p><h2>Teams</h2></div>
-    <div class="row"><div class="field" style="width:110px"><label for="f-teamsize">Team size</label><input id="f-teamsize" type="number" min="2" max="8" value="${S().teamSize || 3}" data-change="teamsize"></div>
-    <button class="btn primary" data-act="teams-gen" ${ts.length ? 'data-confirm="Replace current teams?"' : ''}>${ts.length ? 'Regenerate teams' : 'Generate teams'}</button><button class="btn ghost small" data-act="team-add">Add empty team</button></div></div>
-  <label class="check" style="margin-bottom:18px"><input type="checkbox" id="f-showteams" data-change="showteams" ${S().showTeams ? 'checked' : ''}> Show each Blader their team on their phone</label>
+  const counts = typeCounts(), caps = S().typeCaps || {};
+  const lvl = t => { const m = t.members.map(id => Store.state.bladers[id]).filter(Boolean); return EXP.map(e => `<span class="chip ${m.some(b => b.exp === e) ? 'ok' : 'miss'}">${e[0]} ${m.filter(b => b.exp === e).length}</span>`).join(' '); };
+  return `<div class="section-head"><div><p class="eyebrow">First come, first served</p><h2>Type slots</h2></div><button class="btn small" data-act="types-reapply" data-confirm="Re-sort everyone?">Re-apply slots to everyone</button></div>
+  <div class="slots">${STATS.map(st => `<div class="slot t-${st.k}"><label for="f-cap-${st.k}" style="color:var(--tc)">${st.name}</label><div class="row" style="gap:8px;flex-wrap:nowrap"><b class="num">${counts[st.k]}</b><span class="muted">of</span><input id="f-cap-${st.k}" type="number" min="0" placeholder="∞" value="${caps[st.k] ?? ''}" data-change="typecap" data-k="${st.k}"></div><div class="meter"><span style="width:${isFinite(capOf(st.k)) && capOf(st.k) > 0 ? Math.min(100, counts[st.k] / capOf(st.k) * 100) : 0}%;background:var(--tc)"></span></div></div>`).join('')}</div>
+  <p class="muted" style="margin:10px 0 34px;font-size:14px">Leave blank for no limit. Bladers get their strongest stat that still has room; once a type is full, newcomers go to their next-strongest. "Re-apply" re-sorts everyone in the order they finished (for when you set the numbers after people have played). Types you set by hand in Bladers are kept.</p>
+  <div class="section-head"><div><p class="eyebrow">One Beginner, one Intermediate, one Expert per group</p><h2>Groups</h2></div>
+    <div class="row"><button class="btn primary" data-act="teams-gen" ${ts.length ? 'data-confirm="Replace current groups?"' : ''}>${ts.length ? 'Regenerate groups' : 'Generate groups'}</button><button class="btn ghost small" data-act="team-add">Add empty group</button></div></div>
+  <label class="check" style="margin-bottom:18px"><input type="checkbox" id="f-showteams" data-change="showteams" ${S().showTeams ? 'checked' : ''}> Show each Blader their group on their phone</label>
   ${free.length ? `<div class="team" style="margin-bottom:14px"><p class="eyebrow">Unassigned · ${free.length}</p>${free.map(b => member(b, '')).join('')}</div>` : ''}
   <div class="teams">${ts.map(t => `<div class="team"><input class="team-name" aria-label="Team name" value="${esc(t.name)}" data-change="team-name" data-id="${esc(t.id)}">
-    <span class="team-meta">${t.members.length} Bladers · power ${teamPower(t)}</span>
+    <div class="row" style="gap:6px">${lvl(t)}</div>
     ${t.members.map(id => Store.state.bladers[id]).filter(Boolean).map(b => member(b, t.id)).join('') || '<p class="muted" style="margin:0">Empty</p>'}
-    <button class="btn danger small" data-act="team-del" data-id="${esc(t.id)}" data-confirm="Delete team?">Delete team</button></div>`).join('')}</div>`;
+    <button class="btn danger small" data-act="team-del" data-id="${esc(t.id)}" data-confirm="Delete group?">Delete group</button></div>`).join('')}</div>`;
 }
 const bladerPower = b => EXP_W[b.exp] * 60 + (b.stats ? STATS.reduce((a, s) => a + b.stats[s.k], 0) / 4 : 50);
 const teamPower = t => Math.round(t.members.map(id => Store.state.bladers[id]).filter(Boolean).reduce((a, b) => a + bladerPower(b), 0));
 
 async function generateTeams() {
-  const size = Math.max(2, +S().teamSize || 3);
-  const list = bladers().map(b => ({ b, p: bladerPower(b) + Math.random() * 8 })).sort((x, y) => y.p - x.p);
-  const n = Math.max(1, Math.round(list.length / size));
-  const ts = Array.from({ length: n }, (_, i) => ({ id: uid(), name: 'Team ' + pad(i + 1), members: [], p: 0 }));
-  // strongest Blader first, always into the smallest team with the lowest total power
-  for (const { b, p } of list) {
-    const t = ts.slice().sort((x, y) => x.members.length - y.members.length || x.p - y.p)[0];
-    t.members.push(b.id); t.p += p;
+  const all = bladers();
+  if (!all.length) { toast('No Bladers to group yet.', 'bad'); return; }
+  const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const n = Math.max(1, Math.ceil(all.length / 3));
+  const gs = Array.from({ length: n }, (_, i) => ({ id: uid(), name: 'Team ' + pad(i + 1), members: [], lv: new Set(), ty: new Set() }));
+  const add = (g, b, e) => { g.members.push(b.id); g.lv.add(e); if (b.type) g.ty.add(b.type); };
+  const pools = {}; for (const e of EXP) pools[e] = shuffle(all.filter(x => (EXP.includes(x.exp) ? x.exp : 'Beginner') === e));
+  // 1. one of each level into groups in the same order, so as many groups as possible get the full set
+  for (const e of ['Expert', 'Intermediate', 'Beginner']) for (let i = 0; i < n && pools[e].length; i++) add(gs[i], pools[e].shift(), e);
+  // 2. anyone left over goes to the smallest group that lacks their level, then one without their type
+  for (const e of ['Expert', 'Intermediate', 'Beginner']) for (const b of pools[e]) {
+    const g = gs.slice().sort((x, y) => (x.members.length - y.members.length) || (x.lv.has(e) - y.lv.has(e)) || ((b.type && x.ty.has(b.type)) - (b.type && y.ty.has(b.type))))[0];
+    add(g, b, e);
   }
-  ts.forEach(t => delete t.p);
+  const ts = gs.map(({ id, name, members }) => ({ id, name, members }));
   await Store.set('teams', ts);
   await Store.set('arena', { ...Store.state.arena, revealed: 0 });
-  toast(`${n} teams generated`);
+  const full = gs.filter(g => g.lv.size === 3).length;
+  toast(`${n} groups made · ${full} of ${n} have one of each level`);
 }
+
+async function reapplyTypes() {
+  const done = bladers().filter(b => b.done && b.stats).sort((x, y) => String(x.doneAt || '').localeCompare(String(y.doneAt || '')));
+  const counts = { atk: 0, def: 0, sta: 0, bal: 0 };
+  for (const b of done) if (b.typeLocked && counts[b.type] != null) counts[b.type]++;
+  let moved = 0;
+  for (const b of done) {
+    if (b.typeLocked) continue;
+    const top = computeTop(b.stats), type = assignType(b.stats, counts);
+    counts[type]++;
+    if (type !== b.type || top !== b.topType) { moved++; await Store.set('blader:' + b.id, { ...b, type, topType: top }); }
+  }
+  toast(moved ? `Re-sorted · ${moved} Bladers changed type` : 'Everyone already fits the slots');
+}
+const computeTop = st => STATS.map(s => s.k).sort((x, y) => st[y] - st[x])[0];
 
 function adminArena() {
   const a = Store.state.arena || defaultArena(), ts = teams();
   const scr = (k, l) => `<button class="btn small" aria-pressed="${a.screen === k}" data-act="arena-screen" data-s="${k}">${l}</button>`;
   const tsel = (id, cur) => `<select id="${id}"><option value="">Choose team</option>${ts.map(t => `<option value="${esc(t.id)}" ${t.id === cur ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>`;
   return `<div class="section-head"><div><p class="eyebrow">Controls what the TV shows</p><h2>Arena control</h2></div><a class="btn primary small" href="#arena" target="_blank" rel="noopener">Open arena screen</a></div>
-  <div class="screen-pick" style="margin-bottom:18px">${scr('lobby', 'Lobby')}${scr('teams', 'Team reveal')}${scr('live', 'Team quiz')}${scr('battle', 'Battle')}${scr('message', 'Message')}</div>
+  <div class="screen-pick" style="margin-bottom:18px">${scr('lobby', 'Lobby')}${scr('match', 'Match')}${scr('teams', 'Team reveal')}${scr('live', 'Team quiz')}${scr('battle', 'Battle')}${scr('message', 'Message')}</div>
   <div class="cards2">
     <div class="plate form"><h3 style="font-size:28px">Team reveal</h3><p class="muted" style="margin:0">${ts.length ? `${Math.min(a.revealed, ts.length)} of ${ts.length} teams revealed` : 'Generate teams first.'}</p>
       <div class="row"><button class="btn primary small" data-act="reveal-next" ${!ts.length || a.revealed >= ts.length ? 'disabled' : ''}>Reveal next team</button><button class="btn small" data-act="reveal-all" ${!ts.length ? 'disabled' : ''}>Reveal all</button><button class="btn ghost small" data-act="reveal-reset">Hide all</button></div></div>
@@ -618,14 +659,13 @@ function modalBlader(m) {
   const d = m.draft;
   return `<h2>${b ? 'Edit ' + esc(b.name) : 'New Blader'}</h2>
   <div class="row" style="align-items:center">${avatar({ name: d.name, img: d.img, type: d.type }, 'lg')}
-    <div class="form" style="gap:8px"><label class="btn small" for="f-img">${d.img ? 'Replace art' : 'Upload character art'}</label><input id="f-img" type="file" accept="image/*" hidden data-change="img">${d.img ? '<button class="btn ghost small" data-act="img-clear">Remove art</button>' : ''}</div></div>
+    <div class="form" style="gap:8px"><label class="btn small" for="f-img">${d.img ? 'Replace photo' : 'Upload photo'}</label><input id="f-img" type="file" accept="image/*" hidden data-change="img">${d.img ? '<button class="btn ghost small" data-act="img-clear">Remove photo</button>' : ''}</div></div>
   <div class="grid2"><div class="field"><label for="f-name">Name</label><input id="f-name" type="text" value="${esc(d.name)}"></div>
     <div class="field"><label for="f-exp">Experience</label><select id="f-exp">${EXP.map(e => `<option ${e === d.exp ? 'selected' : ''}>${e}</option>`).join('')}</select></div></div>
   <div class="grid2"><div class="field"><label for="f-pin">PIN (4 digits)</label><input id="f-pin" type="text" inputmode="numeric" maxlength="4" value="${esc(d.pin)}"></div>
     <div class="field"><label>Blader ID</label><input type="text" value="${esc(b ? b.id : nextId())}" disabled></div></div>
   ${b ? `<div class="field"><span class="lbl">Stats ${b.done ? '' : '(fill in to override, or let the assessment set them)'}</span><div class="grid4">${STATS.map(s => `<div class="field t-${s.k}"><label for="f-${s.k}" style="color:var(--tc)">${s.short}</label><input id="f-${s.k}" type="number" min="0" max="99" value="${d.stats ? d.stats[s.k] : ''}"></div>`).join('')}</div></div>
   <div class="field"><label for="f-type">Type</label><select id="f-type"><option value="">Auto (highest stat)</option>${STATS.map(s => `<option value="${s.k}" ${d.type === s.k ? 'selected' : ''}>${s.name}</option>`).join('')}</select></div>` : ''}
-  ${b && b.done ? `<div class="field"><span class="lbl">Character art description · paste into Artlist with their photo</span><textarea id="f-brief" rows="6" readonly>${esc(briefOf(b))}</textarea><div class="row"><button class="btn small" data-act="brief-copy" data-id="${esc(b.id)}">Copy description</button></div></div>` : ''}
   <div class="modal-foot"><div class="row">${b ? `<button class="btn danger small" data-act="blader-reset" data-confirm="Reset assessment?">Reset assessment</button><button class="btn danger small" data-act="blader-del" data-confirm="Delete ${esc(b.name)}?">Delete</button>` : ''}</div>
     <div class="row"><button class="btn ghost" data-act="modal-close">Cancel</button><button class="btn primary" data-act="blader-save">Save</button></div></div>`;
 }
@@ -653,15 +693,14 @@ function modalQuestion(m) {
   ${d.options.map((o, i) => `<div class="optrow"><div class="row spread"><span class="lbl">Answer ${String.fromCharCode(65 + i)}</span>${d.options.length > 2 ? `<button class="btn danger small" data-act="opt-del" data-i="${i}">Remove</button>` : ''}</div>
     <input id="o-text-${i}" type="text" value="${esc(o.text)}" aria-label="Answer ${i + 1} text">
     <div class="grid4">${STATS.map(s => `<div class="field t-${s.k}"><label for="o-${s.k}-${i}">${s.short}</label><input id="o-${s.k}-${i}" type="number" min="0" max="5" value="${+o.fx?.[s.k] || 0}"></div>`).join('')}</div>
-    <div class="grid2"><div class="field"><label for="o-arch-${i}">Archetype</label><select id="o-arch-${i}"><option value="">None</option>${Object.entries(ARCH).map(([k, a]) => `<option value="${k}" ${o.arch === k ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div>
-    <div class="field"><label for="o-look-${i}">Art description phrase</label><input id="o-look-${i}" type="text" value="${esc(o.look || '')}" placeholder="Optional"></div></div></div>`).join('')}
+    <div class="field"><label for="o-arch-${i}">Archetype</label><select id="o-arch-${i}"><option value="">None</option>${Object.entries(ARCH).map(([k, a]) => `<option value="${k}" ${o.arch === k ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div></div>`).join('')}
   ${d.options.length < 6 ? '<button class="btn ghost small" data-act="opt-add">Add answer</button>' : ''}
   <div class="modal-foot"><span></span><div class="row"><button class="btn ghost" data-act="modal-close">Cancel</button><button class="btn primary" data-act="q-save">Save question</button></div></div>`;
 }
 function readQForm() {
   const d = ui.modal.draft;
   d.text = $('#f-qtext').value;
-  d.options = d.options.map((o, i) => ({ text: $('#o-text-' + i).value, fx: Object.fromEntries(STATS.map(s => [s.k, Math.max(0, Math.min(5, +$('#o-' + s.k + '-' + i).value || 0))])), arch: $('#o-arch-' + i).value, look: $('#o-look-' + i).value.trim() }));
+  d.options = d.options.map((o, i) => ({ text: $('#o-text-' + i).value, fx: Object.fromEntries(STATS.map(s => [s.k, Math.max(0, Math.min(5, +$('#o-' + s.k + '-' + i).value || 0))])), arch: $('#o-arch-' + i).value }));
 }
 function readBladerForm() {
   const d = ui.modal.draft;
@@ -681,10 +720,10 @@ function resizeImage(file) {
       const img = new Image();
       img.onerror = () => rej(new Error('That file is not an image this browser can open'));
       img.onload = () => {
-        const size = 360, c = document.createElement('canvas'); c.width = c.height = size;
+        const size = 480, c = document.createElement('canvas'); c.width = c.height = size;
         const s = Math.min(img.width, img.height);
         c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
-        res(c.toDataURL('image/jpeg', 0.82));
+        res(c.toDataURL('image/jpeg', 0.8));
       };
       img.src = r.result;
     };
@@ -740,7 +779,7 @@ async function restoreBackup(file) {
   try {
     const data = JSON.parse(await file.text());
     if (!data || !Array.isArray(data.bladers)) throw new Error('This is not a Baeblade backup file.');
-    for (const k of ['settings', 'questions', 'charq', 'liveq', 'teams', 'arena']) if (data[k]) await Store.set(k, data[k]);
+    for (const k of ['settings', 'questions', 'charq', 'liveq', 'match', 'teams', 'arena']) if (data[k]) await Store.set(k, data[k]);
     const keep = new Set(data.bladers.map(b => b.id));
     for (const b of bladers()) if (!keep.has(b.id)) await Store.del('blader:' + b.id);
     for (const b of data.bladers) await Store.set('blader:' + b.id, b);
@@ -902,12 +941,95 @@ setInterval(() => {
   if (left <= 0 && ui.timeUp !== l.stamp) { ui.timeUp = l.stamp; changed(); }
 }, 200);
 
+/* ---------- MATCHES (1v1 scoring) ---------- */
+const FINISH = { spin: { name: 'Spin finish', pts: 1 }, burst: { name: 'Burst finish', pts: 2 }, over: { name: 'Over finish', pts: 2 }, xtreme: { name: 'Extreme finish', pts: 3 } };
+const match = () => Store.state.match || defaultMatch();
+const bl = id => Store.state.bladers[id] || { id, name: '?', exp: '', type: '' };
+const ago = t => Date.now() - (t || 0);
+function scoreOf(cur) { const sc = { a: 0, b: 0 }; for (const e of cur.log || []) sc[e.side] += e.pts; return sc; }
+function winnerOf(cur) { const sc = scoreOf(cur); return sc.a >= cur.target ? 'a' : sc.b >= cur.target ? 'b' : null; }
+async function saveMatch(m) { await Store.set('match', m); }
+async function scorePoint(side, kind) {
+  const m = match(), cur = m.cur; if (!cur || cur.winner) return;
+  const log = (cur.log || []).concat({ side, kind, pts: FINISH[kind].pts, at: Date.now() });
+  const next = { ...cur, log }; next.winner = winnerOf(next); if (next.winner) next.wonAt = Date.now();
+  const history = next.winner ? [{ a: cur.a, b: cur.b, sa: scoreOf(next).a, sb: scoreOf(next).b, winner: next[next.winner], target: cur.target, at: Date.now(), id: cur.id }].concat(m.history || []).slice(0, 60) : (m.history || []);
+  await saveMatch({ ...m, cur: next, history });
+}
+async function undoPoint() {
+  const m = match(), cur = m.cur; if (!cur || !(cur.log || []).length) return;
+  const next = { ...cur, log: cur.log.slice(0, -1) }; const was = cur.winner; next.winner = winnerOf(next); if (!next.winner) next.wonAt = 0;
+  await saveMatch({ ...m, cur: next, history: was && !next.winner ? (m.history || []).filter(h => h.id !== cur.id) : m.history });
+}
+async function startNext() {
+  const m = match(), q = (m.queue || []).slice(); const nx = q.shift();
+  if (!nx) { toast('Nothing queued. Add a match first.', 'bad'); return; }
+  await saveMatch({ ...m, queue: q, cur: { ...nx, target: m.target, log: [], winner: null, startedAt: Date.now() } });
+  if (arena().screen !== 'match') await Store.set('arena', { ...arena(), screen: 'match' });
+}
+async function setTarget(t) {
+  const m = match(); let history = m.history || [];
+  const cur = m.cur ? { ...m.cur, target: t } : null;
+  if (cur) {
+    const was = cur.winner; cur.winner = winnerOf(cur);
+    if (was && !cur.winner) { cur.wonAt = 0; history = history.filter(h => h.id !== cur.id); }
+    if (!was && cur.winner) { cur.wonAt = Date.now(); const sc = scoreOf(cur); history = [{ a: cur.a, b: cur.b, sa: sc.a, sb: sc.b, winner: cur[cur.winner], target: t, at: Date.now(), id: cur.id }].concat(history); }
+    if (was && cur.winner) history = history.map(h => h.id === cur.id ? { ...h, target: t } : h);
+  }
+  await saveMatch({ ...m, target: t, cur, history });
+}
+
+function matchControls() {
+  const m = match(), cur = m.cur;
+  const side = k => { const p = bl(cur[k]); return `<div class="mc-side"><div class="who">${avatar(p)}<b>${esc(p.name)}</b><span class="mc-score num">${scoreOf(cur)[k]}</span></div>
+    <div class="mc-btns">${Object.entries(FINISH).map(([f, x]) => `<button class="btn small fin fin-${f}" data-act="m-score" data-side="${k}" data-kind="${f}" ${cur.winner ? 'disabled' : ''}>${x.name.replace(' finish', '')} <b>+${x.pts}</b></button>`).join('')}</div></div>`; };
+  return `<div class="mc">
+    <div class="row spread"><div class="seg" role="group" aria-label="Points to win"><button class="btn small" aria-pressed="${m.target === 4}" data-act="m-target" data-t="4">Round · first to 4</button><button class="btn small" aria-pressed="${m.target === 7}" data-act="m-target" data-t="7">Final · first to 7</button></div>
+    <div class="row"><button class="btn small ghost" data-act="m-undo" ${cur && (cur.log || []).length ? '' : 'disabled'}>Undo last</button><button class="btn small ${cur && cur.winner ? 'primary' : ''}" data-act="m-next" ${(m.queue || []).length ? '' : 'disabled'}>${cur ? 'Next match' : 'Start next match'}</button></div></div>
+    ${cur ? `<div class="mc-sides">${side('a')}${side('b')}</div>${cur.winner ? `<p class="mc-win">🏆 ${esc(bl(cur[cur.winner]).name)} wins ${scoreOf(cur)[cur.winner]}–${scoreOf(cur)[cur.winner === 'a' ? 'b' : 'a']}</p>` : ''}` : '<p class="muted" style="margin:0">No match running. Queue one below and press Start.</p>'}
+  </div>`;
+}
+
+function adminMatches() {
+  const m = match(), all = bladers(), q = m.queue || [];
+  const opt = id => `<option value="">Choose Blader</option>${all.map(b => `<option value="${esc(b.id)}" ${b.id === id ? 'selected' : ''}>${esc(b.name)}${b.type ? ' · ' + typeName(b.type) : ''}</option>`).join('')}`;
+  return `<div class="section-head"><div><p class="eyebrow">Spin +1 · Burst +2 · Over +2 · Extreme +3</p><h2>Matches</h2></div><a class="btn primary small" href="#arena" target="_blank" rel="noopener">Open arena screen</a></div>
+  ${matchControls()}
+  <div class="cards2" style="margin-top:18px">
+    <div class="plate form"><h3 style="font-size:28px">Up next · ${q.length}</h3>
+      <div class="grid2"><div class="field"><label for="f-ma">Blader</label><select id="f-ma">${opt('')}</select></div><div class="field"><label for="f-mb">vs</label><select id="f-mb">${opt('')}</select></div></div>
+      <div class="row"><button class="btn small" data-act="m-add">Add to queue</button><button class="btn small ghost" data-act="m-autopair" data-confirm="Add random pairs?">Auto-pair everyone</button>${q.length ? '<button class="btn small danger" data-act="m-clearq" data-confirm="Clear queue?">Clear queue</button>' : ''}</div>
+      <ol class="mq">${q.map((x, i) => `<li><span>${esc(bl(x.a).name)} <em>vs</em> ${esc(bl(x.b).name)}</span><span class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn small ghost" data-act="m-up" data-i="${i}" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button class="btn small danger" data-act="m-del" data-i="${i}" aria-label="Remove">✕</button></span></li>`).join('') || '<li class="muted">Empty</li>'}</ol></div>
+    <div class="plate form"><h3 style="font-size:28px">Results</h3>
+      <ol class="mq">${(m.history || []).slice(0, 15).map(h => `<li><span><b>${esc(bl(h.winner).name)}</b> beat ${esc(bl(h.winner === h.a ? h.b : h.a).name)}</span><span class="num">${Math.max(h.sa, h.sb)}–${Math.min(h.sa, h.sb)}${h.target === 7 ? ' · final' : ''}</span></li>`).join('') || '<li class="muted">No results yet</li>'}</ol>
+      ${(m.history || []).length ? '<button class="btn small danger" data-act="m-clearh" data-confirm="Erase all results?">Clear results</button>' : ''}</div>
+  </div>`;
+}
+
+function matchTV() {
+  const m = match(), cur = m.cur, q = m.queue || [];
+  const upNext = q.length ? `<div class="upnext"><span class="k">Up next</span>${q.slice(0, 3).map((x, i) => `<span class="un ${i ? '' : 'first'}">${esc(bl(x.a).name)} <em>vs</em> ${esc(bl(x.b).name)}</span>`).join('')}</div>` : '';
+  if (!cur) {
+    const nx = q[0];
+    return `<div class="stage-inner"><p class="sub">${m.target === 7 ? 'Final · first to 7' : 'First to 4 points'}</p>${nx ? `<div class="big">${esc(bl(nx.a).name)} <em>vs</em> ${esc(bl(nx.b).name)}</div><div class="launch">Bladers, get ready</div>` : '<div class="big">Battles <em>soon</em></div>'}</div>${upNext}`;
+  }
+  const sc = scoreOf(cur), last = (cur.log || []).slice(-1)[0];
+  const pane = k => { const p = bl(cur[k]), t = teamOf(p.id); return `<div class="mp ${cur.winner === k ? 'won' : cur.winner ? 'lost' : ''} ${last && last.side === k && ago(last.at) < 3500 ? 'hit' : ''}">
+      ${avatar(p, 'xl')}<div class="mp-name">${esc(p.name)}</div><div class="mp-meta t-${esc(p.type)}">${p.type ? esc(typeName(p.type)) : esc(p.exp)}${t ? ' · ' + esc(t.name) : ''}</div>
+      <div class="mp-score num">${sc[k]}</div><div class="pips">${Array.from({ length: cur.target }, (_, i) => `<i class="${i < sc[k] ? 'on' : ''}"></i>`).join('')}</div></div>`; };
+  const flash = last && ago(last.at) < 3500 && !cur.winner ? `<div class="flash-wrap"><div class="finish-flash fin-${last.kind}">${esc(FINISH[last.kind].name)} <b>+${last.pts}</b></div></div>` : '';
+  const win = cur.winner ? (() => { const p = bl(cur[cur.winner]); return `<div class="winner ${ago(cur.wonAt) < 8000 ? 'fresh' : ''}"><div class="rays"></div><p class="sub">${cur.target === 7 ? 'Champion' : 'Winner'}</p>${avatar(p, 'xl')}<div class="big">${esc(p.name)}</div><p class="sub">${sc[cur.winner]} – ${sc[cur.winner === 'a' ? 'b' : 'a']}</p></div>`; })() : '';
+  return `<div class="match-tv"><p class="sub">${cur.target === 7 ? 'Final · first to 7' : 'Round · first to 4'}</p><div class="mpanes">${pane('a')}<div class="vs">VS</div>${pane('b')}</div>${flash}${upNext}</div>${win}`;
+}
+
 /* ---------- ARENA (TV) ---------- */
 function viewArena() {
   const a = Store.state.arena || defaultArena();
   const all = bladers(), done = all.filter(b => b.done).length, ts = teams();
   let stage;
-  if (a.screen === 'live') {
+  if (a.screen === 'match') {
+    stage = matchTV();
+  } else if (a.screen === 'live') {
     stage = liveTV();
   } else if (a.screen === 'teams') {
     const shown = ts.slice(0, a.revealed);
@@ -923,8 +1045,18 @@ function viewArena() {
       <div class="lobby-grid">${all.map(b => `<div class="tile ${b.done ? 'done' : ''}">${avatar(b)}<span>${esc(b.name)}</span></div>`).join('')}</div></div>
       <div class="corner-qr"><div class="qr-mini">${qrSvg(linkTo('play'))}</div><span class="k">Scan to do<br>your Blader profile</span></div>`;
   }
-  return `<div class="arena"><div class="arena-top"><a class="brand" href="#" aria-label="Home">${LOGO}<b>${esc(S().eventName)}</b></a><span class="k">${Store.mode === 'live' ? 'Live' : 'This device'}</span></div><div class="stage">${stage}</div>
-    <div class="arena-tools"><button class="btn small ghost" data-act="fullscreen">Full screen</button><a class="btn small ghost" href="#admin">Admin</a></div></div>`;
+  const host = adminOk() && a.screen === 'match' && local.get('hideCtl') !== '1';
+  return `<div class="arena ${host ? 'with-ctl' : ''}"><div class="arena-top"><a class="brand" href="#" aria-label="Home">${LOGO}<b>${esc(S().eventName)}</b></a><span class="k">${Store.mode === 'live' ? 'Live' : 'This device'}</span></div><div class="stage">${stage}</div>
+    ${host ? `<div class="arena-ctl">${matchControls()}</div>` : ''}
+    <div class="arena-tools"><button class="btn small ghost" data-act="fullscreen">Full screen</button>${adminOk() && a.screen === 'match' ? `<button class="btn small ghost" data-act="toggle-ctl">${host ? 'Hide controls' : 'Show controls'}</button>` : ''}<a class="btn small ghost" href="#admin">Admin</a></div></div>`;
+}
+let arenaTimer = null;
+function scheduleArenaRefresh() {
+  clearTimeout(arenaTimer);
+  const cur = match().cur; if (!cur) return;
+  const last = (cur.log || []).slice(-1)[0];
+  const waits = [last ? 3600 - ago(last.at) : -1, cur.wonAt ? 8100 - ago(cur.wonAt) : -1].filter(x => x > 0);
+  if (waits.length) arenaTimer = setTimeout(() => { if (route() === 'arena') changed(); }, Math.min(...waits));
 }
 let wake = null;
 async function keepAwake() { try { if (!wake && navigator.wakeLock) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } } catch {} }
@@ -969,10 +1101,10 @@ const actions = {
     let type = d.type, stats = d.stats;
     if (stats && !type) { type = 'bal'; for (const s of STATS) if (stats[s.k] > stats[type]) type = s.k; }
     if (!stats && b.done) stats = b.stats;
-    await Store.set('blader:' + b.id, { ...b, name: d.name.trim(), exp: d.exp, pin: d.pin, img: d.img, stats, type: stats ? (type || b.type) : '' });
+    await Store.set('blader:' + b.id, { ...b, name: d.name.trim(), exp: d.exp, pin: d.pin, img: d.img, stats, type: stats ? (type || b.type) : '', typeLocked: !!d.type });
     closeModal(); toast('Saved');
   },
-  'blader-reset': async () => { const b = Store.state.bladers[ui.modal.id]; await Store.set('blader:' + b.id, { ...b, answers: {}, stats: null, type: '', arch: '', done: false }); closeModal(); toast(`${b.name} can retake the assessment`); },
+  'blader-reset': async () => { const b = Store.state.bladers[ui.modal.id]; await Store.set('blader:' + b.id, { ...b, answers: {}, stats: null, type: '', topType: '', typeLocked: false, arch: '', done: false }); closeModal(); toast(`${b.name} can retake the assessment`); },
   'blader-del': async () => {
     const id = ui.modal.id, name = Store.state.bladers[id].name;
     const ts = teams(); if (ts.some(t => t.members.includes(id))) await Store.set('teams', ts.map(t => ({ ...t, members: t.members.filter(m => m !== id) })));
@@ -1023,6 +1155,7 @@ const actions = {
   'q-restore': async () => { await Store.set('questions', defaultQuestions()); toast('Default questions restored'); },
 
   'teams-gen': generateTeams,
+  'types-reapply': reapplyTypes,
 
   'live-answer': async el => {
     const b = me(), l = live(), q = curQ();
@@ -1061,10 +1194,31 @@ const actions = {
   'reveal-reset': () => Store.set('arena', { ...arena(), revealed: 0 }),
   'battle-show': () => { Store.set('arena', { ...arena(), screen: 'battle', battle: { label: $('#f-blabel').value, a: $('#f-ba').value, b: $('#f-bb').value, note: $('#f-bnote').value } }); toast('Battle is on the TV'); },
   'message-show': () => { Store.set('arena', { ...arena(), screen: 'message', message: { big: $('#f-mbig').value, small: $('#f-msmall').value } }); toast('Message is on the TV'); },
+  'm-score': el => scorePoint(el.dataset.side, el.dataset.kind),
+  'm-undo': undoPoint,
+  'm-next': startNext,
+  'm-target': el => setTarget(+el.dataset.t),
+  'm-add': async () => {
+    const a = $('#f-ma').value, b = $('#f-mb').value;
+    if (!a || !b || a === b) { toast('Pick two different Bladers.', 'bad'); return; }
+    const m = match(); await saveMatch({ ...m, queue: (m.queue || []).concat({ id: uid(), a, b }) }); toast(`${bl(a).name} vs ${bl(b).name} queued`);
+  },
+  'm-autopair': async () => {
+    const m = match(), busyIds = new Set((m.queue || []).flatMap(x => [x.a, x.b]));
+    const pool = bladers().filter(b => !busyIds.has(b.id)).map(b => b.id).sort(() => Math.random() - .5);
+    const pairs = [];
+    while (pool.length > 1) { const a = pool.shift(); let j = pool.findIndex(b => teamOf(b) !== teamOf(a) || !teamOf(a)); if (j < 0) j = 0; pairs.push({ id: uid(), a, b: pool.splice(j, 1)[0] }); }
+    await saveMatch({ ...m, queue: (m.queue || []).concat(pairs) }); toast(`${pairs.length} matches queued${pool.length ? ` · ${bl(pool[0]).name} sits this round out` : ''}`);
+  },
+  'm-del': async el => { const m = match(), q = (m.queue || []).slice(); q.splice(+el.dataset.i, 1); await saveMatch({ ...m, queue: q }); },
+  'm-up': async el => { const m = match(), q = (m.queue || []).slice(), i = +el.dataset.i; [q[i - 1], q[i]] = [q[i], q[i - 1]]; await saveMatch({ ...m, queue: q }); },
+  'm-clearq': async () => saveMatch({ ...match(), queue: [] }),
+  'm-clearh': async () => saveMatch({ ...match(), history: [] }),
+  'toggle-ctl': () => { local.set('hideCtl', local.get('hideCtl') === '1' ? null : '1'); render(); },
   'fullscreen': () => { try { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); } catch {} },
 
-  'backup': () => download('Baeblade_Backup_' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify({ app: 'baeblade-academy', savedAt: new Date().toISOString(), settings: S(), questions: questions(), charq: charQs(), liveq: liveQs(), teams: teams(), arena: arena(), bladers: bladers() }, null, 2), 'application/json'),
-  'wipe': async () => { for (const b of bladers()) await Store.del('blader:' + b.id); for (const k of Object.keys(Store.state.answers)) await Store.del('ans:' + k); for (const k of Object.keys(Store.state.joins)) await Store.del('join:' + k); await Store.set('teams', []); await Store.set('arena', defaultArena()); toast('Roster and teams cleared'); },
+  'backup': () => download('Baeblade_Backup_' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify({ app: 'baeblade-academy', savedAt: new Date().toISOString(), settings: S(), questions: questions(), charq: charQs(), liveq: liveQs(), match: match(), teams: teams(), arena: arena(), bladers: bladers() }, null, 2), 'application/json'),
+  'wipe': async () => { for (const b of bladers()) await Store.del('blader:' + b.id); for (const k of Object.keys(Store.state.answers)) await Store.del('ans:' + k); for (const k of Object.keys(Store.state.joins)) await Store.del('join:' + k); await Store.set('teams', []); await Store.set('arena', defaultArena()); await Store.set('match', defaultMatch()); toast('Roster and teams cleared'); },
 
   'modal-close': () => closeModal(),
   'modal-bg': (el, e) => { if (e.target === el) closeModal(); },
@@ -1095,6 +1249,8 @@ document.addEventListener('change', async e => {
     await Store.set('teams', teams().map(t => t.id === el.dataset.id ? { ...t, name: el.value.trim() || t.name } : t));
   } else if (k === 'cqtype') {
     readCQForm(); ui.modal.draft.type = el.value === 'text' ? 'text' : ''; if (ui.modal.draft.type === 'text') { ui.modal.draft.look = ui.modal.draft.look || '{answer}'; ui.modal.draft.placeholder = ui.modal.draft.placeholder || ''; } else ui.modal.draft.options = ui.modal.draft.options && ui.modal.draft.options.length ? ui.modal.draft.options : [{ text: '', look: '' }, { text: '', look: '' }]; drawModal();
+  } else if (k === 'typecap') {
+    const v = el.value.trim(); await Store.set('settings', { ...S(), typeCaps: { ...(S().typeCaps || {}), [el.dataset.k]: v === '' ? '' : Math.max(0, parseInt(v, 10) || 0) } });
   } else if (k === 'teamsize') {
     await Store.set('settings', { ...S(), teamSize: Math.max(2, Math.min(8, +el.value || 3)) });
   } else if (k === 'showteams') {
@@ -1102,6 +1258,10 @@ document.addEventListener('change', async e => {
   } else if (k === 'img') {
     const f = el.files[0]; if (!f) return;
     try { readBladerForm(); ui.modal.draft.img = await resizeImage(f); drawModal(); } catch (err) { toast(err.message, 'bad'); }
+  } else if (k === 'myphoto') {
+    const f = el.files[0], b = me(); if (!f || !b) return;
+    try { const img = await resizeImage(f); await Store.set('blader:' + b.id, { ...Store.state.bladers[b.id], img }); toast('Photo saved'); } catch (err) { toast(err.message, 'bad'); }
+    el.value = '';
   } else if (k === 'csvfile') {
     const f = el.files[0]; if (f) $('#f-csv').value = await f.text();
   } else if (k === 'restore') {

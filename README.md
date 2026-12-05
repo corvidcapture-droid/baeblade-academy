@@ -5,7 +5,7 @@
 
 Hosted free on GitHub Pages; live data in the Supabase project `baeblade-academy`. Content is edited in Admin. Site changes are pushed to this repository and go live in about a minute.
 
-Party website: Blader profile quiz on guests' phones before the party, a live team quiz on the TV at the party (guests scan a QR code to join), team generation and arena screens. Everything is managed from an Admin panel. No coding needed.
+Party website: Blader profile quiz and photo on guests' phones before the party; type slots (first come, first served); groups of one Beginner, one Intermediate and one Expert; 1v1 match scoring on the TV; a live team quiz (guests scan a QR code to join). Everything is managed from an Admin panel. No coding needed.
 
 ## What guests do (nothing to install, no sign-up)
 
@@ -36,19 +36,21 @@ You need two free accounts. Guests need none.
 
 **3. In the site's Admin** (PIN `1234` until you change it)
 1. **Settings** → change the admin PIN → Save.
-2. **Bladers** → check the names, add anyone missing, upload character art if you have it.
-3. **Team quiz** → check the questions and add your own.
+2. **Bladers** → check the names and add anyone missing. Guests upload their own photo at the end of the quiz; you can also add or replace one in Edit.
+3. **Teams → Type slots** → enter how many Attack, Defense, Stamina and Balance places there are. Use **Re-apply slots** if people played before you set the numbers.
+4. **Team quiz** → check the questions and add your own.
 4. **Bladers → Copy all invite links** → paste into WhatsApp (or **Copy invite** per person for individual messages).
 
 ### On the day
 1. Open `…netlify.app/#arena` on the TV (full screen). The lobby shows who has finished their profile, and a small QR for anyone who hasn't.
-2. **Teams** tab → **Generate teams** (then tweak). **Arena control → Reveal next team** for the dramatic reveal.
-3. **Team quiz** tab (works from your phone) → **Open quiz lobby on TV** → guests scan → **Start question 1** → **Reveal answer** → **Show leaderboard** → **Next question** … → **Final results**.
+2. **Teams** tab → **Generate groups** (one of each level where possible; move people with the dropdowns). **Arena control → Reveal next team** for the dramatic reveal.
+3. **Matches** tab → queue battles (pick two Bladers, or **Auto-pair everyone**), choose **first to 4** or **Final · first to 7**, press **Start next match**. Score with Spin +1, Burst +2, Over +2, Extreme +3; **Undo last** fixes mistakes. The winner screen plays automatically. The same buttons appear under the arena screen on any device where Admin is unlocked (**Hide controls** for a clean TV).
+4. **Team quiz** tab (works from your phone) → **Open quiz lobby on TV** → guests scan → **Start question 1** → **Reveal answer** → **Show leaderboard** → **Next question** … → **Final results**.
 
 Scoring: a correct answer is worth 500–1000 points (faster = more). Teams are ranked by average points per member, so a team of 4 isn't unfairly ahead of a team of 3.
 
 ## Updating the site later
-- **Content** (names, questions, teams, art): Admin panel, any device, changes appear instantly everywhere.
+- **Content** (names, photos, questions, teams, matches): Admin panel, any device, changes appear instantly everywhere.
 - **The site files**: change them, then Netlify → your project → **Deploys** → drag the folder onto the drop area. Party data isn't affected.
 
 ## Things to know
