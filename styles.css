@@ -233,7 +233,9 @@ td .avatar { width: 38px; font-size: 16px; }
 .teams { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
 .team { padding: 16px; background: var(--panel); border: 1px solid var(--line); display: grid; gap: 10px; align-content: start; min-width: 0; }
 .team-name { width: 100%; font: 800 26px/1 var(--f-display); text-transform: uppercase; background: transparent; border: 0; border-bottom: 1px solid var(--line); padding: 4px 0 8px; }
-.member { display: grid; grid-template-columns: 38px 1fr auto; gap: 10px; align-items: center; }
+.member { display: flex; gap: 10px; align-items: center; }
+.member > span[style] { flex: 1; }
+.member .ord .btn { min-height: 30px; padding: 4px 8px; }
 .member .avatar { width: 38px; font-size: 16px; }
 .member select { max-width: 120px; }
 .team-meta { font: 600 12px/1.2 var(--f-hud); letter-spacing: .1em; color: var(--muted); text-transform: uppercase; }
@@ -453,7 +455,7 @@ body[data-view="arena"] { overflow: hidden; }
 .upnext .un { font: 700 clamp(14px, 2.4vh, 30px)/1 var(--f-hud); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .upnext .un.first { color: var(--fg); }
 .upnext em { font-style: normal; color: var(--x); margin: 0 .4em; }
-.winner { position: absolute; inset: 0; z-index: 5; display: grid; place-content: center; justify-items: center; gap: 2vh; background: radial-gradient(circle at 50% 45%, #4dff3a33, #050a06f2 60%); text-align: center; overflow: hidden; }
+.winner { position: absolute; inset: 0; z-index: 5; display: grid; place-content: center; justify-items: center; gap: 2vh; background: radial-gradient(circle at 50% 45%, #0e2a11, #050a06 62%); text-align: center; overflow: hidden; }
 .winner .avatar.xl { width: clamp(140px, 30vh, 360px); font-size: 120px; position: relative; z-index: 1; box-shadow: 0 0 60px var(--x); }
 .winner .big, .winner .sub { position: relative; z-index: 1; }
 .winner .big { color: var(--x); }
@@ -481,3 +483,28 @@ body[data-view="arena"] { overflow: hidden; }
 .flash-wrap { position: absolute; left: 0; right: 0; top: 46%; display: grid; place-items: center; pointer-events: none; z-index: 3; }
 .with-ctl .winner { padding-bottom: 230px; }
 .with-ctl .arena-tools { bottom: auto; top: 7vh; }
+
+/* ---------- team matches ---------- */
+.mc-round { margin: 0; font: 600 12px/1 var(--f-hud); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.mc-now { margin: 0; font-size: 14px; color: var(--muted); } .mc-now b { color: var(--fg); }
+.mp-now { display: flex; gap: 1.4vw; align-items: center; text-align: left; }
+.mp-now .avatar.xl { width: clamp(70px, 13vh, 170px); font-size: clamp(28px, 5vh, 70px); }
+.mp-now > div { display: grid; gap: .6vh; }
+.mp-now b { font: 800 clamp(24px, 4.6vh, 64px)/1 var(--f-display); text-transform: uppercase; }
+.mp-name { color: var(--x); }
+.tstrip { display: flex; gap: 1vw; justify-content: center; flex-wrap: wrap; }
+.ts { display: flex; align-items: center; gap: .5vw; opacity: .45; font: 600 clamp(11px, 1.6vh, 18px)/1 var(--f-hud); text-transform: uppercase; letter-spacing: .06em; }
+.ts .avatar { width: clamp(28px, 4.4vh, 52px); font-size: clamp(12px, 1.8vh, 20px); }
+.ts.hot { opacity: 1; color: var(--x); }
+.win-team { display: flex; gap: 3vw; justify-content: center; position: relative; z-index: 1; flex-wrap: wrap; }
+.win-team > div { display: grid; justify-items: center; gap: 1.2vh; }
+.win-team b { font: 800 clamp(20px, 3.4vh, 44px)/1 var(--f-display); text-transform: uppercase; }
+.winner .win-team .avatar.xl { width: clamp(100px, 20vh, 240px); font-size: 80px; }
+.winner.fresh .win-team > div { animation: winPop .9s cubic-bezier(.2,1.6,.4,1) both; }
+.bdiff { font-size: .45em; color: var(--muted); }
+/* ---------- challenges ---------- */
+.chs { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.ch { padding: 18px; background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--tc); display: grid; gap: 10px; align-content: start; }
+.ch h3 { font-size: 30px; }
+.ch p { margin: 0; font-size: 15px; }
+.ch-reward { color: var(--muted); }

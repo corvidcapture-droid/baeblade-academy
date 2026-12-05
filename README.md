@@ -44,8 +44,10 @@ You need two free accounts. Guests need none.
 ### On the day
 1. Open `…netlify.app/#arena` on the TV (full screen). The lobby shows who has finished their profile, and a small QR for anyone who hasn't.
 2. **Teams** tab → **Generate groups** (one of each level where possible; move people with the dropdowns). **Arena control → Reveal next team** for the dramatic reveal.
-3. **Matches** tab → queue battles (pick two Bladers, or **Auto-pair everyone**), choose **first to 4** or **Final · first to 7**, press **Start next match**. Score with Spin +1, Burst +2, Over +2, Extreme +3; **Undo last** fixes mistakes. The winner screen plays automatically. The same buttons appear under the arena screen on any device where Admin is unlocked (**Hide controls** for a clean TV).
-4. **Team quiz** tab (works from your phone) → **Open quiz lobby on TV** → guests scan → **Start question 1** → **Reveal answer** → **Show leaderboard** → **Next question** … → **Final results**.
+3. **Teams** tab → each team's launch order is the number next to each name; use ↑ to change it.
+4. **Tournament** tab → **Draw round 1** (Swiss: random first round, later rounds pair similar records, no rematches). **Start next match**; score team vs team with Spin +1, Burst +2, Over +2, Extreme +3 while Bladers rotate in launch order (A1 v B1, A2 v B2, A3 v B3, repeat). First to 4. **Undo last** fixes mistakes; the whole winning team appears on the winner screen. After 2 or 3 rounds, **Queue the final** (top two, first to 7). The same buttons appear under the arena screen wherever Admin is unlocked.
+5. **Challenges** tab → optional side challenges and their rewards; pick the winning team when one is played.
+6. **Team quiz** tab (works from your phone) → **Open quiz lobby on TV** → guests scan → **Start question 1** → **Reveal answer** → **Show leaderboard** → **Next question** … → **Final results**.
 
 Scoring: a correct answer is worth 500–1000 points (faster = more). Teams are ranked by average points per member, so a team of 4 isn't unfairly ahead of a team of 3.
 

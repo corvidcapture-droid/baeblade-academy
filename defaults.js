@@ -11,7 +11,7 @@
 window.BAEBLADE_DEFAULTS = {
   eventName: "Baeblade Academy",
   tagline: "Blader Assessment Day",
-  contentVersion: 4,
+  contentVersion: 5,
 
   roster: [
     { name: "Mig",    exp: "Expert" },
@@ -139,13 +139,26 @@ window.BAEBLADE_DEFAULTS = {
      "correct" is the number of the right answer: 0 = first, 1 = second, 2 = third, 3 = fourth.
      Edit or add your own in Admin → Team quiz. */
   teamQuiz: [
-    { text: "What are the four Beyblade types?", options: ["Attack, Defense, Stamina, Balance", "Fire, Water, Earth, Air", "Speed, Power, Spin, Luck", "Strike, Guard, Endure, Dodge"], correct: 0, seconds: 20 },
-    { text: "Which country do Beyblades come from?", options: ["USA", "Japan", "South Korea", "Germany"], correct: 1, seconds: 15 },
-    { text: "Which toy company created Beyblade?", options: ["Hasbro", "Bandai", "Takara Tomy", "Mattel"], correct: 2, seconds: 15 },
-    { text: "What keeps a spinning top standing upright?", options: ["Magnetism", "Angular momentum", "Air pressure", "Static electricity"], correct: 1, seconds: 20 },
-    { text: "Which Blader type wins by outlasting everyone?", options: ["Attack", "Defense", "Stamina", "Balance"], correct: 2, seconds: 15 },
-    { text: "Which planet is called the Red Planet?", options: ["Venus", "Jupiter", "Mars", "Mercury"], correct: 2, seconds: 15 },
-    { text: "What do you shout before a launch?", options: ["Go go go!", "Let it rip!", "Spin to win!", "Battle on!"], correct: 1, seconds: 15 },
-    { text: "Which animal is the fastest on land?", options: ["Lion", "Cheetah", "Springbok", "Horse"], correct: 1, seconds: 15 }
+    { text: "What is a group of crows called?", options: ["A funeral", "A murder", "A coven", "A haunting"], correct: 1, seconds: 20 },
+    { text: "Wombat poop comes out in which shape?", options: ["Spirals", "Perfect spheres", "Cubes", "Flat discs"], correct: 2, seconds: 20 },
+    { text: "How many hearts does an octopus have?", options: ["One", "Two", "Three", "Eight"], correct: 2, seconds: 15 },
+    { text: "Archaeologists found it in ancient Egyptian tombs, thousands of years old, and it was still edible. What was it?", options: ["Bread", "Honey", "Dates", "Cheese"], correct: 1, seconds: 20 },
+    { text: "Which animal has fingerprints so close to ours they could confuse a crime scene?", options: ["Koala", "Chimpanzee", "Raccoon", "Sloth"], correct: 0, seconds: 20 },
+    { text: "What does the tongue-eating louse do?", options: ["Eats a fish's tongue, then lives in its mouth as the tongue", "Licks the salt off sleeping sailors", "Lays eggs in human tongues", "Steals tongues from dead birds"], correct: 0, seconds: 25 },
+    { text: "Which fish makes its home inside a sea cucumber's bottom?", options: ["Clownfish", "Pearlfish", "Pufferfish", "Catfish"], correct: 1, seconds: 20 },
+    { text: "On Venus, which is longer?", options: ["A year is longer than a day", "A day is longer than a year", "They're exactly the same", "Venus has no days"], correct: 1, seconds: 20 },
+    { text: "Cleopatra lived closer in time to which event than to the building of the Great Pyramid?", options: ["The Moon landing", "The fall of Rome", "The first Olympic Games", "The invention of writing"], correct: 0, seconds: 25 },
+    { text: "Victorian families sometimes posed for photographs with…", options: ["Their pet snakes", "Their dead relatives", "Stuffed lions", "Their servants' ghosts"], correct: 1, seconds: 20 },
+    { text: "On Mount Everest, a body nicknamed 'Green Boots' has been used as what?", options: ["A trail marker", "A good-luck charm", "A rescue dummy", "A weather vane"], correct: 0, seconds: 20 },
+    { text: "What can the 'immortal jellyfish' do?", options: ["Live without water", "Turn back into a baby when it gets old or hurt", "Regrow from a single cell in your body", "Survive inside a volcano"], correct: 1, seconds: 20 }
+  ],
+
+  /* CHALLENGES — optional side challenges. The winning team's members each swap one part from that box.
+     They use house kit (shared Beys, cups, coins) so nobody's own build decides the result. Edit in Admin → Challenges. */
+  challenges: [
+    { box: "atk", title: "Cup Knockdown", how: "Build a pyramid of 10 plastic cups in the second stadium. Each team member gets one launch with the shared house Bey. Most cups knocked off the stadium floor wins. Ties: sudden-death launch." },
+    { box: "def", title: "Poker Face", how: "The team sits in a row and keeps a straight face for 60 seconds while the other teams (no touching) try to make them laugh. Last team with nobody cracking wins." },
+    { box: "sta", title: "Coin Spin", how: "Each member spins a R5 coin on the table. Add up the team's three spin times; the longest total wins. Host times with a phone." },
+    { box: "bal", title: "Bizarre Trivia", how: "The live phone quiz on the TV: strange, true and slightly unsettling facts. Highest team average wins. Run it from Admin → Team quiz." }
   ]
 };

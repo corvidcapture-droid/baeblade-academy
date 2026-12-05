@@ -60,7 +60,7 @@ function download(filename, text, type = 'text/plain') {
 /* ---------- data store: local browser storage, or Supabase when configured ---------- */
 const Store = {
   mode: 'local', error: '',
-  state: { settings: null, questions: null, charq: null, teams: null, arena: null, liveq: null, match: null, live: null, bladers: {}, answers: {}, joins: {} },
+  state: { settings: null, questions: null, charq: null, teams: null, arena: null, liveq: null, match: null, tourney: null, challenges: null, live: null, bladers: {}, answers: {}, joins: {} },
 
   apply(key, value) {
     const pre = key.split(':')[0];
@@ -140,11 +140,14 @@ const Store = {
       await this.set('questions', qs);
     }
     if (s.settings && have < 4) await this.set('charq', defaultCharQ());
+    if (s.settings && have < 5) { await this.set('match', defaultMatch()); await this.set('tourney', defaultTourney()); await this.set('liveq', defaultLiveQ()); await this.set('challenges', defaultChallenges()); }
     if (s.settings && have < cv) await this.set('settings', { ...this.state.settings, contentVersion: cv });
     if (!s.questions) await this.set('questions', defaultQuestions());
     if (!s.teams) await this.set('teams', []);
     if (!s.arena) await this.set('arena', defaultArena());
     if (!s.match) await this.set('match', defaultMatch());
+    if (!s.tourney) await this.set('tourney', defaultTourney());
+    if (!s.challenges) await this.set('challenges', defaultChallenges());
     if (!s.liveq) await this.set('liveq', defaultLiveQ());
     if (!s.charq) await this.set('charq', defaultCharQ());
     if (!s.live) await this.set('live', { status: 'idle', qIndex: 0, stamp: '' });
@@ -161,6 +164,7 @@ const defaultQuestions = () => (DEF.questions || []).map(q => ({ id: uid(), text
 const defaultArena = () => ({ screen: 'lobby', revealed: 0, battle: { label: 'Battle 01', a: '', b: '', note: 'Bladers — prepare to launch' }, message: { big: 'Let it rip', small: '' } });
 const defaultCharQ = () => (DEF.charQuiz || []).map(q => ({ id: 'c' + uid(), text: q.text, slot: q.slot || 'person', ...(q.type === 'text' ? { type: 'text', placeholder: q.placeholder || '', look: q.look || '{answer}', options: [] } : { options: q.options.map(o => ({ text: o.text, look: o.look == null ? o.text : o.look })) }) }));
 const defaultMatch = () => ({ target: 4, cur: null, queue: [], history: [] });
+const defaultChallenges = () => (DEF.challenges || []).map(c => ({ id: uid(), box: c.box, title: c.title, how: c.how, winner: '' }));
 const defaultLiveQ = () => (DEF.teamQuiz || []).map(q => ({ id: uid(), text: q.text, options: q.options.slice(), correct: q.correct || 0, seconds: q.seconds || 20, checkMe: !!q.checkMe }));
 
 /* ---------- domain helpers ---------- */
@@ -455,8 +459,8 @@ function viewAdmin() {
   if (!adminOk()) return `${topbar('admin')}<main class="wrap narrow"><div class="screen-head"><p class="eyebrow">Host only</p><h1>Admin login</h1></div>
     <form class="plate form" data-form="admin-login"><div class="field"><label for="f-adminpin">Admin PIN</label><input id="f-adminpin" type="password" inputmode="numeric" autocomplete="off" required></div>
     <button class="btn primary" type="submit">Unlock</button><p class="muted" style="margin:0;font-size:14px">First time? The PIN is 1234. Change it in Admin → Settings.</p></form></main>`;
-  const tabs = [['setup', 'Setup'], ['bladers', 'Bladers'], ['questions', 'Profile quiz'], ['teams', 'Teams'], ['matches', 'Matches'], ['live', 'Team quiz'], ['arena', 'Arena control'], ['settings', 'Settings']];
-  const views = { setup: adminSetup, bladers: adminBladers, questions: adminQuestions, teams: adminTeams, live: adminLive, matches: adminMatches, arena: adminArena, settings: adminSettings };
+  const tabs = [['setup', 'Setup'], ['bladers', 'Bladers'], ['questions', 'Profile quiz'], ['teams', 'Teams'], ['matches', 'Tournament'], ['challenges', 'Challenges'], ['live', 'Team quiz'], ['arena', 'Arena control'], ['settings', 'Settings']];
+  const views = { setup: adminSetup, bladers: adminBladers, questions: adminQuestions, teams: adminTeams, live: adminLive, matches: adminMatches, challenges: adminChallenges, arena: adminArena, settings: adminSettings };
   return `${topbar('admin')}<main class="wrap"><nav class="tabs" role="tablist">${tabs.map(([k, l]) => `<button class="tab" role="tab" aria-selected="${ui.adminTab === k}" data-act="tab" data-tab="${k}">${l}</button>`).join('')}</nav>${views[ui.adminTab]()}</main>`;
 }
 
@@ -543,13 +547,13 @@ function adminTeams() {
   const placed = new Set(ts.flatMap(t => t.members));
   const free = all.filter(b => !placed.has(b.id));
   const opts = cur => `<option value="">Unassigned</option>` + ts.map(t => `<option value="${esc(t.id)}" ${t.id === cur ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
-  const member = (b, tid) => `<div class="member">${avatar(b)}<span style="min-width:0"><b>${esc(b.name)}</b><br><span class="team-meta">${esc(b.exp)}${b.type ? ' · ' + typeName(b.type) : ''}</span></span><select aria-label="Move ${esc(b.name)}" data-change="move" data-id="${esc(b.id)}">${opts(tid)}</select></div>`;
+  const member = (b, tid) => `<div class="member">${tid ? `<span class="ord"><button class="btn small ghost" data-act="mem-up" data-id="${esc(b.id)}" ${teams().find(t => t.id === tid).members[0] === b.id ? 'disabled' : ''} aria-label="Launch earlier">↑</button></span>` : ''}${avatar(b)}<span style="min-width:0"><b>${tid ? (teams().find(t => t.id === tid).members.indexOf(b.id) + 1) + '. ' : ''}${esc(b.name)}</b><br><span class="team-meta">${esc(b.exp)}${b.type ? ' · ' + typeName(b.type) : ''}</span></span><select aria-label="Move ${esc(b.name)}" data-change="move" data-id="${esc(b.id)}">${opts(tid)}</select></div>`;
   const counts = typeCounts(), caps = S().typeCaps || {};
   const lvl = t => { const m = t.members.map(id => Store.state.bladers[id]).filter(Boolean); return EXP.map(e => `<span class="chip ${m.some(b => b.exp === e) ? 'ok' : 'miss'}">${e[0]} ${m.filter(b => b.exp === e).length}</span>`).join(' '); };
   return `<div class="section-head"><div><p class="eyebrow">First come, first served</p><h2>Type slots</h2></div><button class="btn small" data-act="types-reapply" data-confirm="Re-sort everyone?">Re-apply slots to everyone</button></div>
   <div class="slots">${STATS.map(st => `<div class="slot t-${st.k}"><label for="f-cap-${st.k}" style="color:var(--tc)">${st.name}</label><div class="row" style="gap:8px;flex-wrap:nowrap"><b class="num">${counts[st.k]}</b><span class="muted">of</span><input id="f-cap-${st.k}" type="number" min="0" placeholder="∞" value="${caps[st.k] ?? ''}" data-change="typecap" data-k="${st.k}"></div><div class="meter"><span style="width:${isFinite(capOf(st.k)) && capOf(st.k) > 0 ? Math.min(100, counts[st.k] / capOf(st.k) * 100) : 0}%;background:var(--tc)"></span></div></div>`).join('')}</div>
   <p class="muted" style="margin:10px 0 34px;font-size:14px">Leave blank for no limit. Bladers get their strongest stat that still has room; once a type is full, newcomers go to their next-strongest. "Re-apply" re-sorts everyone in the order they finished (for when you set the numbers after people have played). Types you set by hand in Bladers are kept.</p>
-  <div class="section-head"><div><p class="eyebrow">One Beginner, one Intermediate, one Expert per group</p><h2>Groups</h2></div>
+  <div class="section-head"><div><p class="eyebrow">One Beginner, one Intermediate, one Expert per group · numbers are each team's launch order (use ↑)</p><h2>Groups</h2></div>
     <div class="row"><button class="btn primary" data-act="teams-gen" ${ts.length ? 'data-confirm="Replace current groups?"' : ''}>${ts.length ? 'Regenerate groups' : 'Generate groups'}</button><button class="btn ghost small" data-act="team-add">Add empty group</button></div></div>
   <label class="check" style="margin-bottom:18px"><input type="checkbox" id="f-showteams" data-change="showteams" ${S().showTeams ? 'checked' : ''}> Show each Blader their group on their phone</label>
   ${free.length ? `<div class="team" style="margin-bottom:14px"><p class="eyebrow">Unassigned · ${free.length}</p>${free.map(b => member(b, '')).join('')}</div>` : ''}
@@ -603,7 +607,7 @@ function adminArena() {
   const scr = (k, l) => `<button class="btn small" aria-pressed="${a.screen === k}" data-act="arena-screen" data-s="${k}">${l}</button>`;
   const tsel = (id, cur) => `<select id="${id}"><option value="">Choose team</option>${ts.map(t => `<option value="${esc(t.id)}" ${t.id === cur ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>`;
   return `<div class="section-head"><div><p class="eyebrow">Controls what the TV shows</p><h2>Arena control</h2></div><a class="btn primary small" href="#arena" target="_blank" rel="noopener">Open arena screen</a></div>
-  <div class="screen-pick" style="margin-bottom:18px">${scr('lobby', 'Lobby')}${scr('match', 'Match')}${scr('teams', 'Team reveal')}${scr('live', 'Team quiz')}${scr('battle', 'Battle')}${scr('message', 'Message')}</div>
+  <div class="screen-pick" style="margin-bottom:18px">${scr('lobby', 'Lobby')}${scr('match', 'Match')}${scr('standings', 'Standings')}${scr('teams', 'Team reveal')}${scr('live', 'Team quiz')}${scr('battle', 'Battle')}${scr('message', 'Message')}</div>
   <div class="cards2">
     <div class="plate form"><h3 style="font-size:28px">Team reveal</h3><p class="muted" style="margin:0">${ts.length ? `${Math.min(a.revealed, ts.length)} of ${ts.length} teams revealed` : 'Generate teams first.'}</p>
       <div class="row"><button class="btn primary small" data-act="reveal-next" ${!ts.length || a.revealed >= ts.length ? 'disabled' : ''}>Reveal next team</button><button class="btn small" data-act="reveal-all" ${!ts.length ? 'disabled' : ''}>Reveal all</button><button class="btn ghost small" data-act="reveal-reset">Hide all</button></div></div>
@@ -649,7 +653,7 @@ function openModal(m) { ui.modal = m; drawModal(); }
 function closeModal(silent) { ui.modal = null; $('#modal-root').innerHTML = ''; if (!silent) render(); }
 function drawModal() {
   const m = ui.modal; if (!m) { $('#modal-root').innerHTML = ''; return; }
-  const inner = m.type === 'blader' ? modalBlader(m) : m.type === 'import' ? modalImport() : m.type === 'copy' ? modalCopy(m) : m.type === 'lq' ? modalLiveQ(m) : m.type === 'cq' ? modalCharQ(m) : modalQuestion(m);
+  const inner = m.type === 'blader' ? modalBlader(m) : m.type === 'import' ? modalImport() : m.type === 'copy' ? modalCopy(m) : m.type === 'lq' ? modalLiveQ(m) : m.type === 'cq' ? modalCharQ(m) : m.type === 'ch' ? modalChallenge(m) : modalQuestion(m);
   $('#modal-root').innerHTML = `<div class="modal-bg" data-act="modal-bg"><div class="modal" role="dialog" aria-modal="true">${inner}</div></div>`;
   const f = $('#modal-root input[type="text"], #modal-root textarea'); if (f && !m.focused) { f.focus(); m.focused = true; }
 }
@@ -779,7 +783,7 @@ async function restoreBackup(file) {
   try {
     const data = JSON.parse(await file.text());
     if (!data || !Array.isArray(data.bladers)) throw new Error('This is not a Baeblade backup file.');
-    for (const k of ['settings', 'questions', 'charq', 'liveq', 'match', 'teams', 'arena']) if (data[k]) await Store.set(k, data[k]);
+    for (const k of ['settings', 'questions', 'charq', 'liveq', 'match', 'tourney', 'challenges', 'teams', 'arena']) if (data[k]) await Store.set(k, data[k]);
     const keep = new Set(data.bladers.map(b => b.id));
     for (const b of bladers()) if (!keep.has(b.id)) await Store.del('blader:' + b.id);
     for (const b of data.bladers) await Store.set('blader:' + b.id, b);
@@ -941,30 +945,40 @@ setInterval(() => {
   if (left <= 0 && ui.timeUp !== l.stamp) { ui.timeUp = l.stamp; changed(); }
 }, 200);
 
-/* ---------- MATCHES (1v1 scoring) ---------- */
+/* ---------- MATCHES (team vs team, rotating play order) ---------- */
+// A match is Team A vs Team B, first to 4 points (finals: 7). Each battle pits the next Blader in each
+// team's play order against each other: A1 vs B1, then A2 vs B2, A3 vs B3, A1 vs B1 again, and so on.
 const FINISH = { spin: { name: 'Spin finish', pts: 1 }, burst: { name: 'Burst finish', pts: 2 }, over: { name: 'Over finish', pts: 2 }, xtreme: { name: 'Extreme finish', pts: 3 } };
 const match = () => Store.state.match || defaultMatch();
+const tourney = () => Store.state.tourney || defaultTourney();
 const bl = id => Store.state.bladers[id] || { id, name: '?', exp: '', type: '' };
+const tm = id => teams().find(t => t.id === id) || { id, name: 'TBC', members: [] };
 const ago = t => Date.now() - (t || 0);
 function scoreOf(cur) { const sc = { a: 0, b: 0 }; for (const e of cur.log || []) sc[e.side] += e.pts; return sc; }
 function winnerOf(cur) { const sc = scoreOf(cur); return sc.a >= cur.target ? 'a' : sc.b >= cur.target ? 'b' : null; }
+// who is launching right now for each side
+function onDeck(cur, side, offset = 0) {
+  const t = tm(side === 'a' ? cur.ta : cur.tb), n = t.members.length;
+  return n ? bl(t.members[((cur.log || []).length + offset) % n]) : null;
+}
 async function saveMatch(m) { await Store.set('match', m); }
+function resultOf(cur) { const sc = scoreOf(cur); return { id: cur.id, ta: cur.ta, tb: cur.tb, sa: sc.a, sb: sc.b, winner: cur.winner ? cur[cur.winner === 'a' ? 'ta' : 'tb'] : '', target: cur.target, round: cur.round || '', at: Date.now() }; }
 async function scorePoint(side, kind) {
   const m = match(), cur = m.cur; if (!cur || cur.winner) return;
-  const log = (cur.log || []).concat({ side, kind, pts: FINISH[kind].pts, at: Date.now() });
-  const next = { ...cur, log }; next.winner = winnerOf(next); if (next.winner) next.wonAt = Date.now();
-  const history = next.winner ? [{ a: cur.a, b: cur.b, sa: scoreOf(next).a, sb: scoreOf(next).b, winner: next[next.winner], target: cur.target, at: Date.now(), id: cur.id }].concat(m.history || []).slice(0, 60) : (m.history || []);
-  await saveMatch({ ...m, cur: next, history });
+  const pa = onDeck(cur, 'a'), pb = onDeck(cur, 'b');
+  const next = { ...cur, log: (cur.log || []).concat({ side, kind, pts: FINISH[kind].pts, at: Date.now(), pa: pa && pa.id, pb: pb && pb.id }) };
+  next.winner = winnerOf(next); if (next.winner) next.wonAt = Date.now();
+  await saveMatch({ ...m, cur: next, history: next.winner ? [resultOf(next)].concat(m.history || []).slice(0, 80) : (m.history || []) });
 }
 async function undoPoint() {
   const m = match(), cur = m.cur; if (!cur || !(cur.log || []).length) return;
-  const next = { ...cur, log: cur.log.slice(0, -1) }; const was = cur.winner; next.winner = winnerOf(next); if (!next.winner) next.wonAt = 0;
-  await saveMatch({ ...m, cur: next, history: was && !next.winner ? (m.history || []).filter(h => h.id !== cur.id) : m.history });
+  const next = { ...cur, log: cur.log.slice(0, -1) }; next.winner = winnerOf(next); if (!next.winner) next.wonAt = 0;
+  await saveMatch({ ...m, cur: next, history: cur.winner && !next.winner ? (m.history || []).filter(h => h.id !== cur.id) : m.history });
 }
 async function startNext() {
   const m = match(), q = (m.queue || []).slice(); const nx = q.shift();
-  if (!nx) { toast('Nothing queued. Add a match first.', 'bad'); return; }
-  await saveMatch({ ...m, queue: q, cur: { ...nx, target: m.target, log: [], winner: null, startedAt: Date.now() } });
+  if (!nx) { toast('Nothing queued. Generate a round or add a match.', 'bad'); return; }
+  await saveMatch({ ...m, queue: q, cur: { ...nx, target: nx.target || m.target, log: [], winner: null, startedAt: Date.now() } });
   if (arena().screen !== 'match') await Store.set('arena', { ...arena(), screen: 'match' });
 }
 async function setTarget(t) {
@@ -972,54 +986,140 @@ async function setTarget(t) {
   const cur = m.cur ? { ...m.cur, target: t } : null;
   if (cur) {
     const was = cur.winner; cur.winner = winnerOf(cur);
-    if (was && !cur.winner) { cur.wonAt = 0; history = history.filter(h => h.id !== cur.id); }
-    if (!was && cur.winner) { cur.wonAt = Date.now(); const sc = scoreOf(cur); history = [{ a: cur.a, b: cur.b, sa: sc.a, sb: sc.b, winner: cur[cur.winner], target: t, at: Date.now(), id: cur.id }].concat(history); }
-    if (was && cur.winner) history = history.map(h => h.id === cur.id ? { ...h, target: t } : h);
+    history = history.filter(h => h.id !== cur.id);
+    if (cur.winner) { cur.wonAt = was ? cur.wonAt : Date.now(); history = [resultOf(cur)].concat(history); } else cur.wonAt = 0;
   }
   await saveMatch({ ...m, target: t, cur, history });
 }
 
+/* ---------- Swiss tournament ---------- */
+const defaultTourney = () => ({ rounds: 3, made: 0, final: false });
+function standings() {
+  const rows = {}; for (const t of teams()) rows[t.id] = { t, p: 0, w: 0, l: 0, pf: 0, pa: 0, opp: [] };
+  for (const h of match().history || []) {
+    if (!h.round || h.round === 'Final') continue;
+    for (const [me, op, f, a] of [[h.ta, h.tb, h.sa, h.sb], [h.tb, h.ta, h.sb, h.sa]]) {
+      const r = rows[me]; if (!r) continue;
+      r.p++; r.pf += f; r.pa += a; if (op) r.opp.push(op); if (h.winner === me) r.w++; else r.l++;
+    }
+  }
+  return Object.values(rows).sort((x, y) => (y.w - x.w) || ((y.pf - y.pa) - (x.pf - x.pa)) || (y.pf - x.pf) || x.t.name.localeCompare(y.t.name));
+}
+const playedPair = (a, b) => (match().history || []).concat(match().queue || [], match().cur ? [match().cur] : []).some(h => h.round && h.round !== 'Final' && ((h.ta === a && h.tb === b) || (h.ta === b && h.tb === a)));
+async function makeRound() {
+  const t = tourney(), ts = teams(), m = match();
+  if (ts.length < 2) { toast('Make at least two groups first.', 'bad'); return; }
+  const open = (m.queue || []).some(x => x.round && x.round !== 'Final') || (m.cur && m.cur.round && m.cur.round !== 'Final' && !m.cur.winner);
+  if (open) { toast('Finish this round\'s matches first.', 'bad'); return; }
+  const n = t.made + 1;
+  // round 1: random. later rounds: by standings, never a rematch
+  let order = n === 1 ? ts.map(x => x.id).sort(() => Math.random() - .5) : standings().map(r => r.t.id);
+  const pairs = [];
+  const pool = order.slice();
+  if (pool.length % 2) { // bye for the lowest team that hasn't had one
+    const byes = new Set((m.history || []).filter(h => h.bye).map(h => h.ta));
+    const i = [...pool].reverse().findIndex(id => !byes.has(id)); const idx = i < 0 ? pool.length - 1 : pool.length - 1 - i;
+    pairs.push({ bye: pool.splice(idx, 1)[0] });
+  }
+  while (pool.length) {
+    const a = pool.shift(); let j = pool.findIndex(b => !playedPair(a, b)); if (j < 0) j = 0;
+    pairs.push({ a, b: pool.splice(j, 1)[0] });
+  }
+  const label = 'Round ' + n;
+  const queue = (m.queue || []).concat(pairs.filter(p => !p.bye).map(p => ({ id: uid(), ta: p.a, tb: p.b, round: label, target: 4 })));
+  const history = (m.history || []).concat(pairs.filter(p => p.bye).map(p => ({ id: uid(), ta: p.bye, tb: '', sa: 0, sb: 0, winner: p.bye, round: label, bye: true, target: 4, at: Date.now() })));
+  await saveMatch({ ...m, queue, history });
+  await Store.set('tourney', { ...t, made: n });
+  toast(`${label} drawn · ${pairs.filter(p => !p.bye).length} matches queued`);
+}
+async function makeFinal() {
+  const st = standings(); if (st.length < 2) return;
+  const m = match();
+  await saveMatch({ ...m, queue: (m.queue || []).concat({ id: uid(), ta: st[0].t.id, tb: st[1].t.id, round: 'Final', target: 7 }) });
+  await Store.set('tourney', { ...tourney(), final: true });
+  toast(`Final queued: ${st[0].t.name} vs ${st[1].t.name}, first to 7`);
+}
+
+function teamStrip(t, hot) { return `<div class="tstrip">${t.members.map(id => bl(id)).map((b, i) => `<div class="ts ${hot && hot.id === b.id ? 'hot' : ''}">${avatar(b)}<span>${i + 1}. ${esc(b.name)}</span></div>`).join('')}</div>`; }
+
 function matchControls() {
   const m = match(), cur = m.cur;
-  const side = k => { const p = bl(cur[k]); return `<div class="mc-side"><div class="who">${avatar(p)}<b>${esc(p.name)}</b><span class="mc-score num">${scoreOf(cur)[k]}</span></div>
+  const side = k => { const t = tm(cur[k === 'a' ? 'ta' : 'tb']), p = onDeck(cur, k); return `<div class="mc-side"><div class="who"><b>${esc(t.name)}</b><span class="mc-score num">${scoreOf(cur)[k]}</span></div>
+    <p class="mc-now">${cur.winner ? 'Match over' : p ? `Launching: <b>${esc(p.name)}</b>` : 'No Bladers in this team'}</p>
     <div class="mc-btns">${Object.entries(FINISH).map(([f, x]) => `<button class="btn small fin fin-${f}" data-act="m-score" data-side="${k}" data-kind="${f}" ${cur.winner ? 'disabled' : ''}>${x.name.replace(' finish', '')} <b>+${x.pts}</b></button>`).join('')}</div></div>`; };
   return `<div class="mc">
-    <div class="row spread"><div class="seg" role="group" aria-label="Points to win"><button class="btn small" aria-pressed="${m.target === 4}" data-act="m-target" data-t="4">Round · first to 4</button><button class="btn small" aria-pressed="${m.target === 7}" data-act="m-target" data-t="7">Final · first to 7</button></div>
-    <div class="row"><button class="btn small ghost" data-act="m-undo" ${cur && (cur.log || []).length ? '' : 'disabled'}>Undo last</button><button class="btn small ${cur && cur.winner ? 'primary' : ''}" data-act="m-next" ${(m.queue || []).length ? '' : 'disabled'}>${cur ? 'Next match' : 'Start next match'}</button></div></div>
-    ${cur ? `<div class="mc-sides">${side('a')}${side('b')}</div>${cur.winner ? `<p class="mc-win">🏆 ${esc(bl(cur[cur.winner]).name)} wins ${scoreOf(cur)[cur.winner]}–${scoreOf(cur)[cur.winner === 'a' ? 'b' : 'a']}</p>` : ''}` : '<p class="muted" style="margin:0">No match running. Queue one below and press Start.</p>'}
+    <div class="row spread"><div class="seg" role="group" aria-label="Points to win"><button class="btn small" aria-pressed="${(cur ? cur.target : m.target) === 4}" data-act="m-target" data-t="4">First to 4</button><button class="btn small" aria-pressed="${(cur ? cur.target : m.target) === 7}" data-act="m-target" data-t="7">Final · first to 7</button></div>
+    <div class="row"><button class="btn small ghost" data-act="m-undo" ${cur && (cur.log || []).length ? '' : 'disabled'}>Undo last</button><button class="btn small ${cur && cur.winner || !cur ? 'primary' : ''}" data-act="m-next" ${(m.queue || []).length ? '' : 'disabled'}>${cur ? 'Next match' : 'Start next match'}</button></div></div>
+    ${cur ? `<p class="mc-round">${esc(cur.round || 'Match')} · battle ${pad((cur.log || []).length + (cur.winner ? 0 : 1))}</p><div class="mc-sides">${side('a')}${side('b')}</div>${cur.winner ? `<p class="mc-win">🏆 ${esc(tm(cur[cur.winner === 'a' ? 'ta' : 'tb']).name)} wins ${scoreOf(cur)[cur.winner]}–${scoreOf(cur)[cur.winner === 'a' ? 'b' : 'a']}</p>` : ''}` : '<p class="muted" style="margin:0">No match running. Draw a round below, then press Start.</p>'}
   </div>`;
 }
 
 function adminMatches() {
-  const m = match(), all = bladers(), q = m.queue || [];
-  const opt = id => `<option value="">Choose Blader</option>${all.map(b => `<option value="${esc(b.id)}" ${b.id === id ? 'selected' : ''}>${esc(b.name)}${b.type ? ' · ' + typeName(b.type) : ''}</option>`).join('')}`;
-  return `<div class="section-head"><div><p class="eyebrow">Spin +1 · Burst +2 · Over +2 · Extreme +3</p><h2>Matches</h2></div><a class="btn primary small" href="#arena" target="_blank" rel="noopener">Open arena screen</a></div>
+  const m = match(), t = tourney(), q = m.queue || [], ts = teams(), st = standings();
+  const opt = `<option value="">Choose team</option>${ts.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}`;
+  const roundsDone = t.made >= t.rounds;
+  const roundOpen = q.some(x => x.round && x.round !== 'Final') || (m.cur && m.cur.round && m.cur.round !== 'Final' && !m.cur.winner);
+  return `<div class="section-head"><div><p class="eyebrow">Spin +1 · Burst +2 · Over +2 · Extreme +3 · Bladers rotate in play order</p><h2>Tournament</h2></div><a class="btn primary small" href="#arena" target="_blank" rel="noopener">Open arena screen</a></div>
   ${matchControls()}
   <div class="cards2" style="margin-top:18px">
+    <div class="plate form"><h3 style="font-size:28px">Swiss rounds · ${t.made} of ${t.rounds} drawn</h3>
+      <p class="muted" style="margin:0;font-size:14px">Round 1 is random. Each later round pairs teams with similar records and never repeats a matchup. After the last round, the top two play the final, first to 7.</p>
+      <div class="row"><div class="seg">${[2, 3].map(n => `<button class="btn small" aria-pressed="${t.rounds === n}" data-act="t-rounds" data-n="${n}" ${t.made > n ? 'disabled' : ''}>${n} rounds</button>`).join('')}</div></div>
+      <div class="row"><button class="btn primary small" data-act="t-round" ${roundsDone || roundOpen ? 'disabled' : ''}>Draw round ${Math.min(t.made + 1, t.rounds)}</button><button class="btn small" data-act="t-final" ${roundsDone && !roundOpen && !t.final ? '' : 'disabled'}>Queue the final</button><button class="btn small ghost" data-act="arena-screen" data-s="standings">Show standings on TV</button></div>
+      <button class="btn danger small" data-act="t-reset" data-confirm="Erase all rounds and results?">Reset tournament</button></div>
+    <div class="plate form"><h3 style="font-size:28px">Standings</h3>
+      <div class="tablewrap"><table><thead><tr><th>#</th><th>Team</th><th>P</th><th>W</th><th>L</th><th>+/−</th></tr></thead><tbody>${st.map((r, i) => `<tr><td class="num">${i + 1}</td><td>${esc(r.t.name)}</td><td class="num">${r.p}</td><td class="num">${r.w}</td><td class="num">${r.l}</td><td class="num">${r.pf - r.pa > 0 ? '+' : ''}${r.pf - r.pa}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Make groups first</td></tr>'}</tbody></table></div></div>
     <div class="plate form"><h3 style="font-size:28px">Up next · ${q.length}</h3>
-      <div class="grid2"><div class="field"><label for="f-ma">Blader</label><select id="f-ma">${opt('')}</select></div><div class="field"><label for="f-mb">vs</label><select id="f-mb">${opt('')}</select></div></div>
-      <div class="row"><button class="btn small" data-act="m-add">Add to queue</button><button class="btn small ghost" data-act="m-autopair" data-confirm="Add random pairs?">Auto-pair everyone</button>${q.length ? '<button class="btn small danger" data-act="m-clearq" data-confirm="Clear queue?">Clear queue</button>' : ''}</div>
-      <ol class="mq">${q.map((x, i) => `<li><span>${esc(bl(x.a).name)} <em>vs</em> ${esc(bl(x.b).name)}</span><span class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn small ghost" data-act="m-up" data-i="${i}" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button class="btn small danger" data-act="m-del" data-i="${i}" aria-label="Remove">✕</button></span></li>`).join('') || '<li class="muted">Empty</li>'}</ol></div>
+      <ol class="mq">${q.map((x, i) => `<li><span>${x.round ? `<small class="k">${esc(x.round)}</small> ` : ''}${esc(tm(x.ta).name)} <em>vs</em> ${esc(tm(x.tb).name)}</span><span class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn small ghost" data-act="m-up" data-i="${i}" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button class="btn small danger" data-act="m-del" data-i="${i}" aria-label="Remove">✕</button></span></li>`).join('') || '<li class="muted">Empty</li>'}</ol>
+      <details><summary class="lbl" style="cursor:pointer">Add a friendly match by hand</summary><div class="form" style="margin-top:10px"><div class="grid2"><div class="field"><label for="f-ma">Team</label><select id="f-ma">${opt}</select></div><div class="field"><label for="f-mb">vs</label><select id="f-mb">${opt}</select></div></div><button class="btn small" data-act="m-add">Add to queue</button></div></details></div>
     <div class="plate form"><h3 style="font-size:28px">Results</h3>
-      <ol class="mq">${(m.history || []).slice(0, 15).map(h => `<li><span><b>${esc(bl(h.winner).name)}</b> beat ${esc(bl(h.winner === h.a ? h.b : h.a).name)}</span><span class="num">${Math.max(h.sa, h.sb)}–${Math.min(h.sa, h.sb)}${h.target === 7 ? ' · final' : ''}</span></li>`).join('') || '<li class="muted">No results yet</li>'}</ol>
-      ${(m.history || []).length ? '<button class="btn small danger" data-act="m-clearh" data-confirm="Erase all results?">Clear results</button>' : ''}</div>
+      <ol class="mq">${(m.history || []).slice(0, 20).map(h => h.bye ? `<li><span><b>${esc(tm(h.ta).name)}</b> has a bye</span><span class="k">${esc(h.round)}</span></li>` : `<li><span><b>${esc(tm(h.winner).name)}</b> beat ${esc(tm(h.winner === h.ta ? h.tb : h.ta).name)}</span><span class="num">${Math.max(h.sa, h.sb)}–${Math.min(h.sa, h.sb)} · ${esc(h.round || 'friendly')}</span></li>`).join('') || '<li class="muted">No results yet</li>'}</ol></div>
   </div>`;
 }
 
 function matchTV() {
   const m = match(), cur = m.cur, q = m.queue || [];
-  const upNext = q.length ? `<div class="upnext"><span class="k">Up next</span>${q.slice(0, 3).map((x, i) => `<span class="un ${i ? '' : 'first'}">${esc(bl(x.a).name)} <em>vs</em> ${esc(bl(x.b).name)}</span>`).join('')}</div>` : '';
+  const upNext = q.length ? `<div class="upnext"><span class="k">Up next</span>${q.slice(0, 3).map((x, i) => `<span class="un ${i ? '' : 'first'}">${esc(tm(x.ta).name)} <em>vs</em> ${esc(tm(x.tb).name)}</span>`).join('')}</div>` : '';
   if (!cur) {
     const nx = q[0];
-    return `<div class="stage-inner"><p class="sub">${m.target === 7 ? 'Final · first to 7' : 'First to 4 points'}</p>${nx ? `<div class="big">${esc(bl(nx.a).name)} <em>vs</em> ${esc(bl(nx.b).name)}</div><div class="launch">Bladers, get ready</div>` : '<div class="big">Battles <em>soon</em></div>'}</div>${upNext}`;
+    return `<div class="stage-inner"><p class="sub">${nx ? esc(nx.round || 'Next match') + ' · first to ' + (nx.target || m.target) : 'Tournament'}</p>${nx ? `<div class="big">${esc(tm(nx.ta).name)} <em>vs</em> ${esc(tm(nx.tb).name)}</div><div class="launch">Bladers, get ready</div>` : '<div class="big">Battles <em>soon</em></div>'}</div>${upNext}`;
   }
   const sc = scoreOf(cur), last = (cur.log || []).slice(-1)[0];
-  const pane = k => { const p = bl(cur[k]), t = teamOf(p.id); return `<div class="mp ${cur.winner === k ? 'won' : cur.winner ? 'lost' : ''} ${last && last.side === k && ago(last.at) < 3500 ? 'hit' : ''}">
-      ${avatar(p, 'xl')}<div class="mp-name">${esc(p.name)}</div><div class="mp-meta t-${esc(p.type)}">${p.type ? esc(typeName(p.type)) : esc(p.exp)}${t ? ' · ' + esc(t.name) : ''}</div>
-      <div class="mp-score num">${sc[k]}</div><div class="pips">${Array.from({ length: cur.target }, (_, i) => `<i class="${i < sc[k] ? 'on' : ''}"></i>`).join('')}</div></div>`; };
+  const pane = k => { const t = tm(k === 'a' ? cur.ta : cur.tb), p = cur.winner ? null : onDeck(cur, k); return `<div class="mp ${cur.winner === k ? 'won' : cur.winner ? 'lost' : ''} ${last && last.side === k && ago(last.at) < 3500 ? 'hit' : ''}">
+      <div class="mp-name">${esc(t.name)}</div>
+      ${p ? `<div class="mp-now">${avatar(p, 'xl')}<div><span class="k">Now launching</span><b>${esc(p.name)}</b><span class="mp-meta t-${esc(p.type)}">${p.type ? esc(typeName(p.type)) : esc(p.exp)}</span></div></div>` : ''}
+      <div class="mp-score num">${sc[k]}</div><div class="pips">${Array.from({ length: cur.target }, (_, i) => `<i class="${i < sc[k] ? 'on' : ''}"></i>`).join('')}</div>
+      ${teamStrip(t, p)}</div>`; };
   const flash = last && ago(last.at) < 3500 && !cur.winner ? `<div class="flash-wrap"><div class="finish-flash fin-${last.kind}">${esc(FINISH[last.kind].name)} <b>+${last.pts}</b></div></div>` : '';
-  const win = cur.winner ? (() => { const p = bl(cur[cur.winner]); return `<div class="winner ${ago(cur.wonAt) < 8000 ? 'fresh' : ''}"><div class="rays"></div><p class="sub">${cur.target === 7 ? 'Champion' : 'Winner'}</p>${avatar(p, 'xl')}<div class="big">${esc(p.name)}</div><p class="sub">${sc[cur.winner]} – ${sc[cur.winner === 'a' ? 'b' : 'a']}</p></div>`; })() : '';
-  return `<div class="match-tv"><p class="sub">${cur.target === 7 ? 'Final · first to 7' : 'Round · first to 4'}</p><div class="mpanes">${pane('a')}<div class="vs">VS</div>${pane('b')}</div>${flash}${upNext}</div>${win}`;
+  const win = cur.winner ? (() => { const t = tm(cur[cur.winner === 'a' ? 'ta' : 'tb']); return `<div class="winner ${ago(cur.wonAt) < 8000 ? 'fresh' : ''}"><div class="rays"></div><p class="sub">${cur.round === 'Final' ? 'Champions' : 'Match winners'}</p><div class="big">${esc(t.name)}</div>
+      <div class="win-team">${t.members.map(id => bl(id)).map((b, i) => `<div style="animation-delay:${.3 + i * .18}s">${avatar(b, 'xl')}<b>${esc(b.name)}</b></div>`).join('')}</div><p class="sub">${sc[cur.winner]} – ${sc[cur.winner === 'a' ? 'b' : 'a']}</p></div>`; })() : '';
+  return `<div class="match-tv"><p class="sub">${esc(cur.round || 'Match')} · first to ${cur.target}</p><div class="mpanes">${pane('a')}<div class="vs">VS</div>${pane('b')}</div>${flash}${upNext}</div>${win}`;
+}
+
+function standingsTV() {
+  const st = standings(), t = tourney(), m = match();
+  return `<div class="stage-inner"><p class="sub">Standings · ${t.made ? 'after round ' + t.made : 'Swiss · ' + t.rounds + ' rounds'}</p>
+    <div class="board">${st.map((r, i) => `<div class="brow ${i < 2 ? 'lead' : ''}"><span class="brank num">${pad(i + 1)}</span><div class="bname"><b>${esc(r.t.name)}</b><small>${r.t.members.map(id => bl(id).name).join(' · ')}</small></div><span class="bpts num">${r.w}–${r.l}<small class="bdiff"> ${r.pf - r.pa > 0 ? '+' : ''}${r.pf - r.pa}</small></span></div>`).join('')}</div>
+    ${(m.queue || []).length ? `<div class="upnext"><span class="k">Up next</span>${m.queue.slice(0, 3).map((x, i) => `<span class="un ${i ? '' : 'first'}">${esc(tm(x.ta).name)} <em>vs</em> ${esc(tm(x.tb).name)}</span>`).join('')}</div>` : ''}</div>`;
+}
+
+/* ---------- CHALLENGES ---------- */
+const challenges = () => Store.state.challenges || [];
+function adminChallenges() {
+  const cs = challenges(), ts = teams();
+  return `<div class="section-head"><div><p class="eyebrow">Optional · any time except during a match · winner only</p><h2>Challenges</h2></div><button class="btn danger small" data-act="ch-restore" data-confirm="Replace with the defaults?">Restore defaults</button></div>
+  <div class="note" style="margin-bottom:14px"><p><b>Reward:</b> every member of the winning team swaps one part from that challenge's box. Challenges use shared house kit, so nobody's own Bey decides the result.</p></div>
+  <div class="chs">${cs.map((c, i) => `<div class="ch t-${esc(c.box)}"><span class="type-badge">${esc(typeName(c.box))} box</span><h3>${esc(c.title)}</h3><p>${esc(c.how)}</p>
+    <p class="ch-reward">Win: each team member swaps <b>one part from the ${esc(typeName(c.box))} box</b>.</p>
+    <div class="row spread"><div class="field" style="min-width:160px"><label for="f-chw-${i}">Won by</label><select id="f-chw-${i}" data-change="ch-winner" data-i="${i}"><option value="">Not played yet</option>${ts.map(t => `<option value="${esc(t.id)}" ${c.winner === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div><button class="btn small ghost" data-act="ch-edit" data-i="${i}">Edit</button></div></div>`).join('')}</div>`;
+}
+function modalChallenge(m) {
+  const d = m.draft;
+  return `<h2>Edit challenge</h2>
+  <div class="field"><label for="f-cht">Name</label><input id="f-cht" type="text" value="${esc(d.title)}"></div>
+  <div class="field"><label for="f-chb">Box</label><select id="f-chb">${STATS.map(s => `<option value="${s.k}" ${d.box === s.k ? 'selected' : ''}>${s.name}</option>`).join('')}</select></div>
+  <div class="field"><label for="f-chh">How it works</label><textarea id="f-chh" rows="5">${esc(d.how)}</textarea></div>
+  <div class="modal-foot"><span></span><div class="row"><button class="btn ghost" data-act="modal-close">Cancel</button><button class="btn primary" data-act="ch-save">Save</button></div></div>`;
 }
 
 /* ---------- ARENA (TV) ---------- */
@@ -1029,6 +1129,8 @@ function viewArena() {
   let stage;
   if (a.screen === 'match') {
     stage = matchTV();
+  } else if (a.screen === 'standings') {
+    stage = standingsTV();
   } else if (a.screen === 'live') {
     stage = liveTV();
   } else if (a.screen === 'teams') {
@@ -1200,25 +1302,24 @@ const actions = {
   'm-target': el => setTarget(+el.dataset.t),
   'm-add': async () => {
     const a = $('#f-ma').value, b = $('#f-mb').value;
-    if (!a || !b || a === b) { toast('Pick two different Bladers.', 'bad'); return; }
-    const m = match(); await saveMatch({ ...m, queue: (m.queue || []).concat({ id: uid(), a, b }) }); toast(`${bl(a).name} vs ${bl(b).name} queued`);
-  },
-  'm-autopair': async () => {
-    const m = match(), busyIds = new Set((m.queue || []).flatMap(x => [x.a, x.b]));
-    const pool = bladers().filter(b => !busyIds.has(b.id)).map(b => b.id).sort(() => Math.random() - .5);
-    const pairs = [];
-    while (pool.length > 1) { const a = pool.shift(); let j = pool.findIndex(b => teamOf(b) !== teamOf(a) || !teamOf(a)); if (j < 0) j = 0; pairs.push({ id: uid(), a, b: pool.splice(j, 1)[0] }); }
-    await saveMatch({ ...m, queue: (m.queue || []).concat(pairs) }); toast(`${pairs.length} matches queued${pool.length ? ` · ${bl(pool[0]).name} sits this round out` : ''}`);
+    if (!a || !b || a === b) { toast('Pick two different teams.', 'bad'); return; }
+    const m = match(); await saveMatch({ ...m, queue: (m.queue || []).concat({ id: uid(), ta: a, tb: b, round: '', target: m.target }) }); toast(`${tm(a).name} vs ${tm(b).name} queued`);
   },
   'm-del': async el => { const m = match(), q = (m.queue || []).slice(); q.splice(+el.dataset.i, 1); await saveMatch({ ...m, queue: q }); },
   'm-up': async el => { const m = match(), q = (m.queue || []).slice(), i = +el.dataset.i; [q[i - 1], q[i]] = [q[i], q[i - 1]]; await saveMatch({ ...m, queue: q }); },
-  'm-clearq': async () => saveMatch({ ...match(), queue: [] }),
-  'm-clearh': async () => saveMatch({ ...match(), history: [] }),
+  'ch-edit': el => { const i = +el.dataset.i; openModal({ type: 'ch', index: i, draft: { ...challenges()[i] } }); },
+  'ch-save': async () => { const cs = challenges().slice(), i = ui.modal.index; cs[i] = { ...cs[i], title: $('#f-cht').value.trim() || cs[i].title, box: $('#f-chb').value, how: $('#f-chh').value.trim() }; await Store.set('challenges', cs); closeModal(); toast('Challenge saved'); },
+  'ch-restore': async () => { await Store.set('challenges', defaultChallenges()); toast('Default challenges restored'); },
+  't-round': makeRound,
+  't-final': makeFinal,
+  't-rounds': el => Store.set('tourney', { ...tourney(), rounds: +el.dataset.n }),
+  't-reset': async () => { await saveMatch(defaultMatch()); await Store.set('tourney', defaultTourney()); toast('Tournament reset'); },
+  'mem-up': async el => { const id = el.dataset.id; await Store.set('teams', teams().map(t => { const i = t.members.indexOf(id); if (i < 1) return t; const mm = t.members.slice(); [mm[i - 1], mm[i]] = [mm[i], mm[i - 1]]; return { ...t, members: mm }; })); },
   'toggle-ctl': () => { local.set('hideCtl', local.get('hideCtl') === '1' ? null : '1'); render(); },
   'fullscreen': () => { try { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); } catch {} },
 
-  'backup': () => download('Baeblade_Backup_' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify({ app: 'baeblade-academy', savedAt: new Date().toISOString(), settings: S(), questions: questions(), charq: charQs(), liveq: liveQs(), match: match(), teams: teams(), arena: arena(), bladers: bladers() }, null, 2), 'application/json'),
-  'wipe': async () => { for (const b of bladers()) await Store.del('blader:' + b.id); for (const k of Object.keys(Store.state.answers)) await Store.del('ans:' + k); for (const k of Object.keys(Store.state.joins)) await Store.del('join:' + k); await Store.set('teams', []); await Store.set('arena', defaultArena()); await Store.set('match', defaultMatch()); toast('Roster and teams cleared'); },
+  'backup': () => download('Baeblade_Backup_' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify({ app: 'baeblade-academy', savedAt: new Date().toISOString(), settings: S(), questions: questions(), charq: charQs(), liveq: liveQs(), match: match(), tourney: tourney(), challenges: challenges(), teams: teams(), arena: arena(), bladers: bladers() }, null, 2), 'application/json'),
+  'wipe': async () => { for (const b of bladers()) await Store.del('blader:' + b.id); for (const k of Object.keys(Store.state.answers)) await Store.del('ans:' + k); for (const k of Object.keys(Store.state.joins)) await Store.del('join:' + k); await Store.set('teams', []); await Store.set('arena', defaultArena()); await Store.set('match', defaultMatch()); await Store.set('tourney', defaultTourney()); toast('Roster and teams cleared'); },
 
   'modal-close': () => closeModal(),
   'modal-bg': (el, e) => { if (e.target === el) closeModal(); },
@@ -1249,6 +1350,8 @@ document.addEventListener('change', async e => {
     await Store.set('teams', teams().map(t => t.id === el.dataset.id ? { ...t, name: el.value.trim() || t.name } : t));
   } else if (k === 'cqtype') {
     readCQForm(); ui.modal.draft.type = el.value === 'text' ? 'text' : ''; if (ui.modal.draft.type === 'text') { ui.modal.draft.look = ui.modal.draft.look || '{answer}'; ui.modal.draft.placeholder = ui.modal.draft.placeholder || ''; } else ui.modal.draft.options = ui.modal.draft.options && ui.modal.draft.options.length ? ui.modal.draft.options : [{ text: '', look: '' }, { text: '', look: '' }]; drawModal();
+  } else if (k === 'ch-winner') {
+    const cs = challenges().slice(); cs[+el.dataset.i] = { ...cs[+el.dataset.i], winner: el.value }; await Store.set('challenges', cs);
   } else if (k === 'typecap') {
     const v = el.value.trim(); await Store.set('settings', { ...S(), typeCaps: { ...(S().typeCaps || {}), [el.dataset.k]: v === '' ? '' : Math.max(0, parseInt(v, 10) || 0) } });
   } else if (k === 'teamsize') {
