@@ -140,6 +140,12 @@ const Store = {
       await this.set('questions', qs);
     }
     if (s.settings && have < 4) await this.set('charq', defaultCharQ());
+    if (s.settings && have >= 5 && have < 6) {
+      const m = this.state.match || defaultMatch();
+      await this.set('match', { ...m, target: 7, queue: (m.queue || []).map(x => ({ ...x, target: 7 })), cur: m.cur && !m.cur.winner ? { ...m.cur, target: 7 } : m.cur });
+      const atk = (DEF.challenges || []).find(c => c.box === 'atk');
+      if (atk && this.state.challenges) await this.set('challenges', this.state.challenges.map(c => c.box === 'atk' && c.title === 'Cup Knockdown' ? { ...c, title: atk.title, how: atk.how } : c));
+    }
     if (s.settings && have < 5) { await this.set('match', defaultMatch()); await this.set('tourney', defaultTourney()); await this.set('liveq', defaultLiveQ()); await this.set('challenges', defaultChallenges()); }
     if (s.settings && have < cv) await this.set('settings', { ...this.state.settings, contentVersion: cv });
     if (!s.questions) await this.set('questions', defaultQuestions());
@@ -163,7 +169,7 @@ const Store = {
 const defaultQuestions = () => (DEF.questions || []).map(q => ({ id: uid(), text: q.text, ...(q.role ? { role: q.role } : {}), options: q.options.map(o => ({ text: o.text, fx: { ...o.fx }, arch: o.arch || '', look: o.look || '' })) }));
 const defaultArena = () => ({ screen: 'lobby', revealed: 0, battle: { label: 'Battle 01', a: '', b: '', note: 'Bladers — prepare to launch' }, message: { big: 'Let it rip', small: '' } });
 const defaultCharQ = () => (DEF.charQuiz || []).map(q => ({ id: 'c' + uid(), text: q.text, slot: q.slot || 'person', ...(q.type === 'text' ? { type: 'text', placeholder: q.placeholder || '', look: q.look || '{answer}', options: [] } : { options: q.options.map(o => ({ text: o.text, look: o.look == null ? o.text : o.look })) }) }));
-const defaultMatch = () => ({ target: 4, cur: null, queue: [], history: [] });
+const defaultMatch = () => ({ target: 7, cur: null, queue: [], history: [] });
 const defaultChallenges = () => (DEF.challenges || []).map(c => ({ id: uid(), box: c.box, title: c.title, how: c.how, winner: '' }));
 const defaultLiveQ = () => (DEF.teamQuiz || []).map(q => ({ id: uid(), text: q.text, options: q.options.slice(), correct: q.correct || 0, seconds: q.seconds || 20, checkMe: !!q.checkMe }));
 
@@ -946,7 +952,7 @@ setInterval(() => {
 }, 200);
 
 /* ---------- MATCHES (team vs team, rotating play order) ---------- */
-// A match is Team A vs Team B, first to 4 points (finals: 7). Each battle pits the next Blader in each
+// A match is Team A vs Team B, first to 7 points. Each battle pits the next Blader in each
 // team's play order against each other: A1 vs B1, then A2 vs B2, A3 vs B3, A1 vs B1 again, and so on.
 const FINISH = { spin: { name: 'Spin finish', pts: 1 }, burst: { name: 'Burst finish', pts: 2 }, over: { name: 'Over finish', pts: 2 }, xtreme: { name: 'Extreme finish', pts: 3 } };
 const match = () => Store.state.match || defaultMatch();
@@ -1026,8 +1032,8 @@ async function makeRound() {
     pairs.push({ a, b: pool.splice(j, 1)[0] });
   }
   const label = 'Round ' + n;
-  const queue = (m.queue || []).concat(pairs.filter(p => !p.bye).map(p => ({ id: uid(), ta: p.a, tb: p.b, round: label, target: 4 })));
-  const history = (m.history || []).concat(pairs.filter(p => p.bye).map(p => ({ id: uid(), ta: p.bye, tb: '', sa: 0, sb: 0, winner: p.bye, round: label, bye: true, target: 4, at: Date.now() })));
+  const queue = (m.queue || []).concat(pairs.filter(p => !p.bye).map(p => ({ id: uid(), ta: p.a, tb: p.b, round: label, target: 7 })));
+  const history = (m.history || []).concat(pairs.filter(p => p.bye).map(p => ({ id: uid(), ta: p.bye, tb: '', sa: 0, sb: 0, winner: p.bye, round: label, bye: true, target: 7, at: Date.now() })));
   await saveMatch({ ...m, queue, history });
   await Store.set('tourney', { ...t, made: n });
   toast(`${label} drawn · ${pairs.filter(p => !p.bye).length} matches queued`);
@@ -1048,7 +1054,7 @@ function matchControls() {
     <p class="mc-now">${cur.winner ? 'Match over' : p ? `Launching: <b>${esc(p.name)}</b>` : 'No Bladers in this team'}</p>
     <div class="mc-btns">${Object.entries(FINISH).map(([f, x]) => `<button class="btn small fin fin-${f}" data-act="m-score" data-side="${k}" data-kind="${f}" ${cur.winner ? 'disabled' : ''}>${x.name.replace(' finish', '')} <b>+${x.pts}</b></button>`).join('')}</div></div>`; };
   return `<div class="mc">
-    <div class="row spread"><div class="seg" role="group" aria-label="Points to win"><button class="btn small" aria-pressed="${(cur ? cur.target : m.target) === 4}" data-act="m-target" data-t="4">First to 4</button><button class="btn small" aria-pressed="${(cur ? cur.target : m.target) === 7}" data-act="m-target" data-t="7">Final · first to 7</button></div>
+    <div class="row spread"><span class="mc-round">Every match: first to 7</span>
     <div class="row"><button class="btn small ghost" data-act="m-undo" ${cur && (cur.log || []).length ? '' : 'disabled'}>Undo last</button><button class="btn small ${cur && cur.winner || !cur ? 'primary' : ''}" data-act="m-next" ${(m.queue || []).length ? '' : 'disabled'}>${cur ? 'Next match' : 'Start next match'}</button></div></div>
     ${cur ? `<p class="mc-round">${esc(cur.round || 'Match')} · battle ${pad((cur.log || []).length + (cur.winner ? 0 : 1))}</p><div class="mc-sides">${side('a')}${side('b')}</div>${cur.winner ? `<p class="mc-win">🏆 ${esc(tm(cur[cur.winner === 'a' ? 'ta' : 'tb']).name)} wins ${scoreOf(cur)[cur.winner]}–${scoreOf(cur)[cur.winner === 'a' ? 'b' : 'a']}</p>` : ''}` : '<p class="muted" style="margin:0">No match running. Draw a round below, then press Start.</p>'}
   </div>`;
@@ -1108,7 +1114,7 @@ const challenges = () => Store.state.challenges || [];
 function adminChallenges() {
   const cs = challenges(), ts = teams();
   return `<div class="section-head"><div><p class="eyebrow">Optional · any time except during a match · winner only</p><h2>Challenges</h2></div><button class="btn danger small" data-act="ch-restore" data-confirm="Replace with the defaults?">Restore defaults</button></div>
-  <div class="note" style="margin-bottom:14px"><p><b>Reward:</b> every member of the winning team swaps one part from that challenge's box. Challenges use shared house kit, so nobody's own Bey decides the result.</p></div>
+  <div class="note" style="margin-bottom:14px"><p><b>Reward:</b> every member of the winning team swaps one part from that challenge's box. They're minigames, not Beyblade battles, so anyone can win them.</p></div>
   <div class="chs">${cs.map((c, i) => `<div class="ch t-${esc(c.box)}"><span class="type-badge">${esc(typeName(c.box))} box</span><h3>${esc(c.title)}</h3><p>${esc(c.how)}</p>
     <p class="ch-reward">Win: each team member swaps <b>one part from the ${esc(typeName(c.box))} box</b>.</p>
     <div class="row spread"><div class="field" style="min-width:160px"><label for="f-chw-${i}">Won by</label><select id="f-chw-${i}" data-change="ch-winner" data-i="${i}"><option value="">Not played yet</option>${ts.map(t => `<option value="${esc(t.id)}" ${c.winner === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div><button class="btn small ghost" data-act="ch-edit" data-i="${i}">Edit</button></div></div>`).join('')}</div>`;

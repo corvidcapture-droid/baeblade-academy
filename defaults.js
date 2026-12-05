@@ -11,7 +11,7 @@
 window.BAEBLADE_DEFAULTS = {
   eventName: "Baeblade Academy",
   tagline: "Blader Assessment Day",
-  contentVersion: 5,
+  contentVersion: 6,
 
   roster: [
     { name: "Mig",    exp: "Expert" },
@@ -153,10 +153,9 @@ window.BAEBLADE_DEFAULTS = {
     { text: "What can the 'immortal jellyfish' do?", options: ["Live without water", "Turn back into a baby when it gets old or hurt", "Regrow from a single cell in your body", "Survive inside a volcano"], correct: 1, seconds: 20 }
   ],
 
-  /* CHALLENGES — optional side challenges. The winning team's members each swap one part from that box.
-     They use house kit (shared Beys, cups, coins) so nobody's own build decides the result. Edit in Admin → Challenges. */
+  /* CHALLENGES — optional side minigames, not Beyblade-based. The winning team's members each swap one part from that box. Edit in Admin → Challenges. */
   challenges: [
-    { box: "atk", title: "Cup Knockdown", how: "Build a pyramid of 10 plastic cups in the second stadium. Each team member gets one launch with the shared house Bey. Most cups knocked off the stadium floor wins. Ties: sudden-death launch." },
+    { box: "atk", title: "Super Smash Bros.", how: "Each team sends one player. Heats of up to 4 players, free-for-all, 3 stocks, items on low. Heat winners meet in a final; the last fighter standing wins it for their team." },
     { box: "def", title: "Poker Face", how: "The team sits in a row and keeps a straight face for 60 seconds while the other teams (no touching) try to make them laugh. Last team with nobody cracking wins." },
     { box: "sta", title: "Coin Spin", how: "Each member spins a R5 coin on the table. Add up the team's three spin times; the longest total wins. Host times with a phone." },
     { box: "bal", title: "Bizarre Trivia", how: "The live phone quiz on the TV: strange, true and slightly unsettling facts. Highest team average wins. Run it from Admin → Team quiz." }
