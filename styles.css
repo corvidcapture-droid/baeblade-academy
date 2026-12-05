@@ -545,3 +545,16 @@ body[data-view="arena"] { overflow: hidden; }
 .winner.wildwin .rays { background: repeating-conic-gradient(#ff2d5524 0 8deg, transparent 8deg 20deg); }
 .winner.wildwin .big { color: var(--wild); }
 .winner.wildwin .avatar.xl { box-shadow: 0 0 60px var(--wild); }
+
+/* archetype perk */
+.perk { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--x); border-radius: 10px; background: color-mix(in srgb, var(--x) 8%, transparent); }
+.perk.used { border-color: var(--line, #2a3a2a); background: none; opacity: .7; }
+.perk-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 6px; font-family: var(--f-hud); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.perk-name { display: block; font-family: var(--f-hud); font-size: 18px; letter-spacing: .04em; text-transform: uppercase; color: var(--x); }
+.perk.used .perk-name { color: var(--fg); text-decoration: line-through; }
+.perk p { margin: 4px 0 0; font-size: 15px; }
+.perk .perk-how { color: var(--muted); font-size: 13px; }
+.mc-perk { margin: 4px 0 8px; font-size: 13px; color: var(--muted); }
+.perk-btn { border-color: var(--x); color: var(--x); }
+.perk-show { background: radial-gradient(circle at 50% 50%, #0d3a08, #050a06 70%); }
+.perk-show .big { color: var(--x); text-shadow: 0 0 40px #4dff3a66; font-size: clamp(60px, 16vh, 220px); }

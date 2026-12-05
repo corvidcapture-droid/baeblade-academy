@@ -188,6 +188,7 @@ const EXP_Q = { id: 'exp', exp: true, text: 'How much Beyblade have you played?'
 const quizQs = () => [EXP_Q].concat(questions());
 const TYPE_LOOK = { atk: 'aggressive, sharp angular accents', def: 'sturdy, heavily shielded silhouette', sta: 'sleek, streamlined and agile build', bal: 'versatile, well-balanced design' };
 const ARCH = DEF.archetypes || {};
+const perkOf = b => { if (!b || isWild(b.id)) return null; const ar = ARCH[b.arch || archOf(b.answers)]; return ar && ar.perk ? { ...ar.perk, arch: ar.name } : null; };
 function archOf(answers) {
   const tally = {};
   for (const q of questions()) { const o = q.options[(answers || {})[q.id]]; if (o && o.arch && ARCH[o.arch]) tally[o.arch] = (tally[o.arch] || 0) + 1; }
@@ -444,6 +445,10 @@ async function answer(i) {
   window.scrollTo(0, 0);
 }
 
+function perkCard(b) {
+  const pk = perkOf(b); if (!pk) return '';
+  return `<div class="perk ${b.perkUsed ? 'used' : ''}"><p class="perk-head"><span>Perk · one-time use</span><span class="chip ${b.perkUsed ? '' : 'ok'}">${b.perkUsed ? 'Used' : 'Ready'}</span></p><b class="perk-name">${esc(pk.name)}</b><p>${esc(pk.text)}</p><p class="perk-how">${b.perkUsed ? 'You have played your perk for today.' : 'Tell the host before you use it. Once it is played it is gone for the day.'}</p></div>`;
+}
 function viewProfile(b) {
   const t = teamOf(b.id);
   const anim = ui.justFinished ? 'reveal' : ''; ui.justFinished = false;
@@ -454,6 +459,7 @@ function viewProfile(b) {
       <span class="bcard-id">${esc(b.id)} · ${esc(b.exp)}</span>
       <h1>${esc(b.name)}</h1>
       <span class="type-badge">${esc(typeName(b.type))} type</span>${isWild(b.id) ? `<p class="arch wild-arch"><b>Wildcard</b> · Outside the tournament. Challenges anyone, any time.</p>` : (() => { const ar = ARCH[b.arch || archOf(b.answers)]; return ar ? `<p class="arch"><b>${esc(ar.name)}</b> · ${esc(ar.blurb)}</p>` : ''; })()}
+      ${perkCard(b)}
       ${bansOf(b.id).length ? `<p class="banned">Banned today: ${bansOf(b.id).map(x => esc(x.part)).join(', ')}</p>` : ''}
       ${statBars(b)}
     </div>
@@ -503,7 +509,7 @@ function adminBladers() {
   return `<div class="section-head"><div><p class="eyebrow">${all.length} Bladers</p><h2>Roster</h2></div>
     <div class="row"><button class="btn primary small" data-act="blader-new">Add Blader</button><button class="btn small" data-act="invite-all">Copy all invite links</button><button class="btn small" data-act="import-open">Import CSV</button><button class="btn small" data-act="export-csv">Export CSV</button><button class="btn ghost small" data-act="toggle-pins">${ui.showPins ? 'Hide PINs' : 'Show PINs'}</button></div></div>
   <div class="note" style="margin-bottom:14px"><p>Send each guest their invite link (WhatsApp works well). Tapping it opens their own profile quiz, no name or PIN needed.</p></div>
-  <div class="tablewrap"><table><thead><tr><th>Blader</th><th>ID</th><th>PIN</th><th>Experience</th><th>Assessment</th><th>Type</th><th>Team</th><th></th></tr></thead><tbody>
+  <div class="tablewrap"><table><thead><tr><th>Blader</th><th>ID</th><th>PIN</th><th>Experience</th><th>Assessment</th><th>Type</th><th>Perk</th><th>Team</th><th></th></tr></thead><tbody>
   ${all.map(b => { const t = teamOf(b.id); return `<tr>
     <td><div class="who">${avatar(b)}<b>${esc(b.name)}</b></div></td>
     <td class="num">${esc(b.id)}</td>
@@ -511,8 +517,9 @@ function adminBladers() {
     <td>${esc(b.exp)}</td>
     <td>${b.done ? '<span class="chip ok">Done</span>' : '<span class="chip">Waiting</span>'}</td>
     <td>${b.type ? `<span class="chip t t-${b.type}">${typeName(b.type)}</span>` : '—'}</td>
+    <td>${perkOf(b) && b.done ? (b.perkUsed ? `<span class="chip">${esc(perkOf(b).name)} · used</span> <button class="btn small ghost" data-act="perk-reset" data-id="${esc(b.id)}">Undo</button>` : `<span class="chip ok">${esc(perkOf(b).name)}</span> <button class="btn small ghost" data-act="perk-use" data-id="${esc(b.id)}" data-confirm="Mark used?">Use</button>`) : '—'}</td>
     <td>${t ? esc(t.name) : '—'}</td>
-    <td><div class="row" style="flex-wrap:nowrap;gap:6px"><button class="btn small ghost" data-act="invite-copy" data-id="${esc(b.id)}">Copy invite</button><button class="btn small ghost" data-act="blader-edit" data-id="${esc(b.id)}">Edit</button></div></td></tr>`; }).join('') || '<tr><td colspan="8" class="muted">No Bladers yet. Add one or import a CSV.</td></tr>'}
+    <td><div class="row" style="flex-wrap:nowrap;gap:6px"><button class="btn small ghost" data-act="invite-copy" data-id="${esc(b.id)}">Copy invite</button><button class="btn small ghost" data-act="blader-edit" data-id="${esc(b.id)}">Edit</button></div></td></tr>`; }).join('') || '<tr><td colspan="9" class="muted">No Bladers yet. Add one or import a CSV.</td></tr>'}
   </tbody></table></div>`;
 }
 
@@ -969,7 +976,7 @@ const tourney = () => Store.state.tourney || defaultTourney();
 const bl = id => Store.state.bladers[id] || { id, name: '?', exp: '', type: '' };
 const tm = id => teams().find(t => t.id === id) || { id, name: 'TBC', members: [] };
 const ago = t => Date.now() - (t || 0);
-function scoreOf(cur) { const sc = { a: 0, b: 0 }; for (const e of cur.log || []) sc[e.side] += e.pts; return sc; }
+function scoreOf(cur) { const adj = cur.adj || {}, sc = { a: adj.a || 0, b: adj.b || 0 }; for (const e of cur.log || []) sc[e.side] += e.pts; return sc; }
 function winnerOf(cur) { const sc = scoreOf(cur); return sc.a >= cur.target ? 'a' : sc.b >= cur.target ? 'b' : null; }
 // who is launching right now for each side
 function onDeck(cur, side, offset = 0) {
@@ -1073,7 +1080,8 @@ function matchControls() {
   const m = match(), cur = m.cur;
   const side = k => { const t = tm(cur[k === 'a' ? 'ta' : 'tb']), p = onDeck(cur, k); return `<div class="mc-side"><div class="who"><b>${esc(t.name)}</b><span class="mc-score num">${scoreOf(cur)[k]}</span></div>
     <p class="mc-now">${cur.winner ? 'Match over' : p ? `Launching: <b>${esc(p.name)}</b>` : 'No Bladers in this team'}</p>
-    <div class="mc-btns">${Object.entries(FINISH).map(([f, x]) => `<button class="btn small fin fin-${f}" data-act="m-score" data-side="${k}" data-kind="${f}" ${cur.winner ? 'disabled' : ''}>${x.name.replace(' finish', '')} <b>+${x.pts}</b></button>`).join('')}</div></div>`; };
+    ${!cur.winner && p && perkOf(p) ? `<p class="mc-perk">${p.perkUsed ? `Perk used: ${esc(perkOf(p).name)}` : `<button class="btn small perk-btn" data-act="perk-use" data-id="${esc(p.id)}" data-confirm="Play ${esc(perkOf(p).name)}?">Perk: ${esc(perkOf(p).name)}</button>`}</p>` : ''}
+    <div class="mc-btns">${Object.entries(FINISH).map(([f, x]) => `<button class="btn small fin fin-${f}" data-act="m-score" data-side="${k}" data-kind="${f}" ${cur.winner ? 'disabled' : ''}>${x.name.replace(' finish', '')} <b>+${x.pts}</b></button>`).join('')}<button class="btn small ghost" data-act="m-bonus" data-side="${k}" data-n="1" ${cur.winner ? 'disabled' : ''} title="Extra points from a perk">Perk <b>+1</b></button>${(cur.adj || {})[k] ? `<button class="btn small ghost" data-act="m-bonus" data-side="${k}" data-n="-1" title="Remove a perk point">−1</button>` : ''}</div></div>`; };
   return `<div class="mc">
     <div class="row spread"><span class="mc-round">Every match: first to 7</span>
     <div class="row"><button class="btn small ghost" data-act="m-undo" ${cur && (cur.log || []).length ? '' : 'disabled'}>Undo last</button><button class="btn small ${cur && cur.winner || !cur ? 'primary' : ''}" data-act="m-next" ${(m.queue || []).length ? '' : 'disabled'}>${cur ? 'Next match' : 'Start next match'}</button></div></div>
@@ -1267,6 +1275,11 @@ async function playChaos(k) {
   await Store.set('chaos', { used: { ...c.used, [k]: { label, at: Date.now() } }, show: { k, label, at: Date.now() } });
   toast(`${x.name} played on ${label}`);
 }
+function perkOverlay() {
+  const b = bladers().filter(x => x.perkUsed && ago(x.perkUsed.at) < 8000).sort((x, y) => y.perkUsed.at - x.perkUsed.at)[0];
+  const pk = perkOf(b); if (!pk) return '';
+  return `<div class="chaos-show perk-show"><p class="sub">${esc(b.name)} plays a perk</p><div class="big">${esc(pk.name)}</div><p class="chaos-text">${esc(pk.text)}</p></div>`;
+}
 function chaosOverlay() {
   const sh = chaos().show; if (!sh || ago(sh.at) > 9000 || !CHAOS[sh.k]) return '';
   const x = CHAOS[sh.k];
@@ -1320,7 +1333,7 @@ function viewArena() {
       <div class="corner-qr"><div class="qr-mini">${qrSvg(linkTo('play'))}</div><span class="k">Scan to do<br>your Blader profile</span></div>`;
   }
   const host = adminOk() && a.screen === 'match' && local.get('hideCtl') !== '1';
-  return `<div class="arena ${host ? 'with-ctl' : ''}"><div class="arena-top"><a class="brand" href="#" aria-label="Home">${LOGO}<b>${esc(S().eventName)}</b></a><span class="k">${Store.mode === 'live' ? 'Live' : 'This device'}</span></div><div class="stage">${stage}</div>${chaosOverlay()}
+  return `<div class="arena ${host ? 'with-ctl' : ''}"><div class="arena-top"><a class="brand" href="#" aria-label="Home">${LOGO}<b>${esc(S().eventName)}</b></a><span class="k">${Store.mode === 'live' ? 'Live' : 'This device'}</span></div><div class="stage">${stage}</div>${chaosOverlay()}${perkOverlay()}
     ${host ? `<div class="arena-ctl">${matchControls()}</div>` : ''}
     <div class="arena-tools"><button class="btn small ghost" data-act="fullscreen">Full screen</button>${adminOk() && a.screen === 'match' ? `<button class="btn small ghost" data-act="toggle-ctl">${host ? 'Hide controls' : 'Show controls'}</button>` : ''}<a class="btn small ghost" href="#admin">Admin</a></div></div>`;
 }
@@ -1330,7 +1343,8 @@ function scheduleArenaRefresh() {
   const cur = match().cur || { log: [] };
   const last = (cur.log || []).slice(-1)[0];
   const sh = chaos().show;
-  const waits = [last ? 3600 - ago(last.at) : -1, cur.wonAt ? 8100 - ago(cur.wonAt) : -1, sh ? 9100 - ago(sh.at) : -1].filter(x => x > 0);
+  const pu = bladers().map(x => x.perkUsed && x.perkUsed.at || 0).reduce((a, c) => Math.max(a, c), 0);
+  const waits = [pu ? 8100 - ago(pu) : -1, last ? 3600 - ago(last.at) : -1, cur.wonAt ? 8100 - ago(cur.wonAt) : -1, sh ? 9100 - ago(sh.at) : -1].filter(x => x > 0);
   if (waits.length) arenaTimer = setTimeout(() => { if (route() === 'arena') changed(); }, Math.min(...waits));
 }
 let wake = null;
@@ -1379,7 +1393,7 @@ const actions = {
     await Store.set('blader:' + b.id, { ...b, name: d.name.trim(), exp: d.exp, pin: d.pin, img: d.img, stats, type: stats ? (type || b.type) : '', typeLocked: !!d.type });
     closeModal(); toast('Saved');
   },
-  'blader-reset': async () => { const b = Store.state.bladers[ui.modal.id]; await Store.set('blader:' + b.id, { ...b, answers: {}, stats: null, type: '', topType: '', typeLocked: false, arch: '', done: false }); closeModal(); toast(`${b.name} can retake the assessment`); },
+  'blader-reset': async () => { const b = Store.state.bladers[ui.modal.id]; await Store.set('blader:' + b.id, { ...b, answers: {}, stats: null, type: '', topType: '', typeLocked: false, arch: '', perkUsed: null, done: false }); closeModal(); toast(`${b.name} can retake the assessment`); },
   'blader-del': async () => {
     const id = ui.modal.id, name = Store.state.bladers[id].name;
     const ts = teams(); if (ts.some(t => t.members.includes(id))) await Store.set('teams', ts.map(t => ({ ...t, members: t.members.filter(m => m !== id) })));
@@ -1503,6 +1517,12 @@ const actions = {
   't-final': makeFinal,
   't-rounds': el => Store.set('tourney', { ...tourney(), rounds: +el.dataset.n }),
   't-reset': async () => { await saveMatch(defaultMatch()); await Store.set('tourney', defaultTourney()); toast('Tournament reset'); },
+  'perk-use': async el => { const b = bl(el.dataset.id), pk = perkOf(b); if (!b || !pk || b.perkUsed) return; await Store.set('blader:' + b.id, { ...b, perkUsed: { at: Date.now(), match: (match().cur || {}).id || '' } }); toast(`${b.name} played ${pk.name}`); },
+  'perk-reset': async el => { const b = bl(el.dataset.id); if (!b) return; await Store.set('blader:' + b.id, { ...b, perkUsed: null }); toast(`${b.name}'s perk is ready again`); },
+  'm-bonus': async el => { const m = match(), cur = m.cur; if (!cur) return; const k = el.dataset.side, adj = { ...(cur.adj || {}) }; adj[k] = Math.max(0, (adj[k] || 0) + Number(el.dataset.n));
+    const next = { ...cur, adj }; next.winner = winnerOf(next); next.wonAt = next.winner ? (cur.winner === next.winner ? cur.wonAt : Date.now()) : 0;
+    let history = (m.history || []).filter(h => h.id !== cur.id); if (next.winner) history = [resultOf(next)].concat(history).slice(0, 80);
+    await saveMatch({ ...m, cur: next, history }); },
   'mem-up': async el => { const id = el.dataset.id; await Store.set('teams', teams().map(t => { const i = t.members.indexOf(id); if (i < 1) return t; const mm = t.members.slice(); [mm[i - 1], mm[i]] = [mm[i], mm[i - 1]]; return { ...t, members: mm }; })); },
   'toggle-ctl': () => { local.set('hideCtl', local.get('hideCtl') === '1' ? null : '1'); render(); },
   'fullscreen': () => { try { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); } catch {} },

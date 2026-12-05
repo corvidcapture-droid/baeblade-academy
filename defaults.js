@@ -127,12 +127,12 @@ window.BAEBLADE_DEFAULTS = {
   /* ARCHETYPES — the profile quiz tallies "arch" picks; the top one is shown on the Blader card
      and its look is added to the art description. */
   archetypes: {
-    rebel:      { name: "The Rebel",      blurb: "Breaks the rules and the opponent's Bey.", look: "rebel attitude, a little scuffed and defiant" },
-    strategist: { name: "The Strategist", blurb: "Three moves ahead before the launch.", look: "composed strategist, sharp eyes, precise posture" },
-    hero:       { name: "The Hero",       blurb: "Never quits. Always shows up for the team.", look: "classic shonen hero energy, heroic and bright" },
-    star:       { name: "The Showstopper", blurb: "Plays to the crowd and wins it.", look: "showstopper flair and celebrity confidence" },
-    wolf:       { name: "The Lone Wolf",  blurb: "Quiet, focused and impossible to read.", look: "lone-wolf cool, partly in shadow" },
-    free:       { name: "The Free Spirit", blurb: "Unpredictable, creative, never the same twice.", look: "free-spirited, playful and unpredictable vibe" }
+    rebel:      { name: "The Rebel",      blurb: "Breaks the rules and the opponent's Bey.", perk: { name: "Reckless", text: "Call it before you launch. Win that battle and your points are doubled. Lose it and your opponent's points are doubled." }, look: "rebel attitude, a little scuffed and defiant" },
+    strategist: { name: "The Strategist", blurb: "Three moves ahead before the launch.", perk: { name: "Read the Field", text: "Call it before you launch. Your opponent shows you their full combo, then you may swap one part on your own Bey." }, look: "composed strategist, sharp eyes, precise posture" },
+    hero:       { name: "The Hero",       blurb: "Never quits. Always shows up for the team.", perk: { name: "Last Stand", text: "Call it when your team could lose the match on this battle. If you lose it, the result doesn't count and the battle is relaunched." }, look: "classic shonen hero energy, heroic and bright" },
+    star:       { name: "The Showstopper", blurb: "Plays to the crowd and wins it.", perk: { name: "Crowd Pleaser", text: "Call it before you launch. Win that battle with a Burst, Over or Extreme finish and score 1 extra point." }, look: "showstopper flair and celebrity confidence" },
+    wolf:       { name: "The Lone Wolf",  blurb: "Quiet, focused and impossible to read.", perk: { name: "Ghost Build", text: "Call it between two battles of a match. Rebuild your Bey out of sight; nobody sees the new combo until it launches." }, look: "lone-wolf cool, partly in shadow" },
+    free:       { name: "The Free Spirit", blurb: "Unpredictable, creative, never the same twice.", perk: { name: "Coin Toss", text: "Call it before you launch and flip a coin. Heads: win that battle and score 2 extra points. Tails: nothing happens." }, look: "free-spirited, playful and unpredictable vibe" }
   },
 
   /* LIVE TEAM QUIZ — played at the party on the TV.
