@@ -670,7 +670,7 @@ function adminSettings() {
         : `<div class="note"><p>Right now everything is saved in this browser only. That's fine for testing, or for running the party from one laptop with the arena open in a second window.</p><p>For guests to log in from their own phones, turn on live sync: see README.md, section "Turn on live sync".</p></div>`}
       ${Store.error ? `<div class="note warn"><p>Live sync error: ${esc(Store.error)}</p></div>` : ''}
     </div>
-    <div class="plate form"><h3 style="font-size:28px">Backup</h3><p class="muted" style="margin:0">Everything: settings, Bladers, art, questions, teams.</p>
+    <div class="plate form"><h3 style="font-size:28px">Backup</h3><p class="muted" style="margin:0">Everything: settings, Bladers and photos, questions, teams, matches, Wildcard bans and chaos cards, bets.</p>
       <div class="row"><button class="btn small" data-act="backup">Download backup</button><label class="btn small ghost" for="f-restore">Restore backup</label><input id="f-restore" type="file" accept=".json,application/json" hidden data-change="restore"></div>
       <button class="btn danger small" data-act="wipe" data-confirm="Tap again to erase roster and teams">Clear roster and teams</button>
       <button class="btn ghost small" data-act="admin-logout">Lock admin</button></div>
@@ -812,7 +812,9 @@ async function restoreBackup(file) {
   try {
     const data = JSON.parse(await file.text());
     if (!data || !Array.isArray(data.bladers)) throw new Error('This is not a Baeblade backup file.');
-    for (const k of ['settings', 'questions', 'charq', 'liveq', 'match', 'tourney', 'challenges', 'teams', 'arena']) if (data[k]) await Store.set(k, data[k]);
+    for (const k of ['settings', 'questions', 'charq', 'liveq', 'match', 'tourney', 'challenges', 'teams', 'arena', 'bans', 'chaos']) if (data[k]) await Store.set(k, data[k]);
+    if (Array.isArray(data.punters)) for (const p of data.punters) await Store.set('punter:' + p.id, p);
+    if (data.bets) for (const [k, v] of Object.entries(data.bets)) await Store.set('bet:' + k, v);
     const keep = new Set(data.bladers.map(b => b.id));
     for (const b of bladers()) if (!keep.has(b.id)) await Store.del('blader:' + b.id);
     for (const b of data.bladers) await Store.set('blader:' + b.id, b);
