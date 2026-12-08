@@ -1,6 +1,6 @@
 # Baeblade Academy — party edition blueprint (v1, December 2026)
 
-A snapshot of the system exactly as it ran for the Baeblade Academy party. Git tag: `party-edition-v1`.
+A snapshot of the system exactly as it ran for the Baeblade Academy party. Saved on GitHub as the branch `party-edition-v1` (this repo).
 
 ## Architecture
 - **Front end:** one static single-page app in vanilla JS (`index.html`, `app.js`, `defaults.js`, `styles.css`, `qrcode.js`). There is no build step. Routes: `#play` (guests), `#admin` (host, PIN), `#arena` (TV), `#live` (team quiz), `#bet` (audience betting), `#invite.ID.PIN`.
@@ -52,7 +52,7 @@ A snapshot of the system exactly as it ran for the Baeblade Academy party. Git t
   - Gambler's Divination wheel (95 mm)
 
 ## Restoring this edition
-1. Check out the tag: `git checkout party-edition-v1`. Or download the release zip from GitHub.
+1. Check out the branch: `git checkout party-edition-v1`. Or, on GitHub, switch to that branch and use Code → Download ZIP.
 2. Create a Supabase project, run `supabase-setup.sql`, and put the project's URL and publishable key in `config.js`.
 3. Publish the folder (GitHub Pages or any static host).
 4. Admin (PIN from settings) → Setup → **Restore backup** with the saved `Baeblade_Backup_*.json` to bring back the party's data.
